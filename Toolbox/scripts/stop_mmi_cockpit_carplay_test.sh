@@ -1,4 +1,12 @@
 #!/bin/sh
+# The integrated release adds its own worker through Update Toolbox.
+BUNDLE_WORKER="${0%/*}/altscreen_v42_toolbox_restore.sh"
+if [ "${ALTSCREEN_V42_NATIVE:-0}" != 1 ] && [ -f "$BUNDLE_WORKER" ]; then
+    /bin/sh "$BUNDLE_WORKER" "$@"
+    bundle_result=$?
+    [ "$bundle_result" = 125 ] || exit "$bundle_result"
+fi
+
 # V3 RESTORE ORIGINAL entry point.
 # All persistent mutations are delegated to the SD-resident transactional
 # orchestrator so recovery still works when /mnt/app runtime is partial/missing.

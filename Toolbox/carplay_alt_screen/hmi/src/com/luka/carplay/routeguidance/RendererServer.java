@@ -27,6 +27,10 @@
  */
 package com.luka.carplay.routeguidance;
 
+import com.luka.carplay.cluster.ClusterLayerController;
+import com.luka.carplay.framework.ElapsedClock;
+import java.io.UnsupportedEncodingException;
+
 import com.luka.carplay.framework.Log;
 import java.io.IOException;
 import java.io.InputStream;
@@ -226,73 +230,92 @@ public class RendererServer {
     private boolean isCurrentRun(int lifecycle) {
         return running && lifecycleGeneration == lifecycle;
     }
+    /** V4.1 reconstructed acceptLoop behavior.
+     * Parameters: ServerSocket,int. Returns: as declared; void methods update module state.
+     */
+private void acceptLoop(ServerSocket var1, int var2) {
+      int var3 = 200;
 
-    private void acceptLoop(ServerSocket ss, int lifecycle) {
-        int backoff = 200;
-        while (isCurrentRun(lifecycle) && ss != null && !ss.isClosed()) {
+      while (this.isCurrentRun(var2) && var1 != null && !var1.isClosed()) {
+         try {
+            final Socket var4 = var1.accept();
+            var3 = 200;
+
             try {
-                final Socket s = ss.accept();
-                backoff = 200;    /* blocks until renderer connects */
-                try {
-                    s.setTcpNoDelay(true);
-                    /* SO_TIMEOUT on the read side — heartbeat dead-detection.
-                     * Renderer sends EVT_HEARTBEAT every 1 s; 5 s silence =
-                     * dead, reader thread gets SocketTimeoutException and
-                     * drops the socket. */
-                    s.setSoTimeout(SOCKET_READ_TIMEOUT_MS);
-                    OutputStream o = s.getOutputStream();
-                    final InputStream i = s.getInputStream();
+               var4.setTcpNoDelay(true);
+               var4.setSoTimeout(5000);
+               OutputStream var18 = var4.getOutputStream();
+               final InputStream var6 = var4.getInputStream();
+               synchronized (this.lock) {
+                  if (!this.isCurrentRun(var2) || this.server != var1) {
+                     var4.close();
+                     break;
+                  }
 
-                    synchronized (lock) {
-                        if (!isCurrentRun(lifecycle) || server != ss) {
-                            s.close(); break;
-                        }
-                        /* Drop any stale socket from a previous renderer instance. */
-                        if (sock != null) {
-                            try { sock.close(); } catch (Exception e) {}
-                        }
-                        sock = s;
-                        out = o;
-                        connectionGeneration++;
-                        clearWriteQueue();
-                        everConnected = true;
-                        rendererReady = false;
-                        frameReady = false;
-                        clearPending = false;
-                        lock.notifyAll();
-                    }
-                    Log.i(TAG, "renderer connected from " + s.getInetAddress() + ":" + s.getPort());
-                    notifyStateChanged("connected");
+                  if (this.sock != null) {
+                     try {
+                        this.sock.close();
+                     } catch (Exception var13) {
+                     }
+                  }
 
-                    /* Spawn a per-connection reader.  It just drains inbound
-                     * heartbeats (and discards their content) — the only
-                     * point is to detect EOF / SO_TIMEOUT so we know the
-                     * renderer died.  When it exits, we close the dead
-                     * socket and the next accept() loops back to wait for
-                     * the respawned renderer. */
-                    Thread reader = new Thread(new Runnable() {
-                        public void run() { readerLoop(s, i); }
-                    }, "RendererServer-Read");
-                    reader.setDaemon(true);
-                    reader.start();
-                } catch (Throwable setupEx) {
-                    transportWarning("accepted socket setup failed", setupEx);
-                    /* accept() succeeded but post-accept setup failed — close the
-                     * orphan socket so its FD isn't leaked, then keep accepting. */
-                    try { s.close(); } catch (Exception e2) {}
-                }
-            } catch (IOException e) {
-                if (isCurrentRun(lifecycle)) transportWarning("accept failed; retry delayed", e);
-                /* If the listen socket was closed (dispose()), exit. */
-                synchronized (lock) {
-                    if (!isCurrentRun(lifecycle) || server != ss || ss.isClosed()) break;
-                }
-                try { Thread.sleep(backoff); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
-                if (backoff < 2000) backoff = Math.min(2000, backoff * 2);
+                  this.sock = var4;
+                  this.out = var18;
+                  this.connectionGeneration++;
+                  this.clearWriteQueue();
+                  this.everConnected = true;
+                  this.rendererReady = false;
+                  this.frameReady = false;
+                  this.clearPending = false;
+                  this.lock.notifyAll();
+               }
+
+               Log.i("RendererServer", "renderer connected from " + var4.getInetAddress() + ":" + var4.getPort());
+               this.notifyStateChanged("connected");
+               dayNightPeer = this;
+               int var19 = MapDayNight.state();
+               if (var19 != 0) {
+                  this.sendDayNight(var19);
+               }
+
+               Thread var8 = new Thread(new Runnable() { public void run() { RendererServer.this.readerLoop(var4, var6); } }, "RendererServer-Read");
+               var8.setDaemon(true);
+               var8.start();
+            } catch (Throwable var16) {
+               this.transportWarning("accepted socket setup failed", var16);
+
+               try {
+                  var4.close();
+               } catch (Exception var12) {
+               }
             }
-        }
-        Log.i(TAG, "accept thread exiting");
-    }
+         } catch (IOException var17) {
+            if (this.isCurrentRun(var2)) {
+               this.transportWarning("accept failed; retry delayed", var17);
+            }
+
+            synchronized (this.lock) {
+               if (!this.isCurrentRun(var2) || this.server != var1 || var1.isClosed()) {
+                  break;
+               }
+            }
+
+            try {
+               Thread.sleep(var3);
+            } catch (InterruptedException var11) {
+               Thread.currentThread().interrupt();
+               return;
+            }
+
+            if (var3 < 2000) {
+               var3 = Math.min(2000, var3 * 2);
+            }
+         }
+      }
+
+      Log.i("RendererServer", "accept thread exiting");
+   }
+
 
     /** The only thread allowed to perform the potentially blocking Java socket
      * write. BAP/HMI callers merely enqueue one fixed packet and return. */
@@ -349,41 +372,50 @@ public class RendererServer {
             writeLock.notifyAll();
         }
     }
-
-    /**
-     * Per-connection reader.  Drains heartbeat frames, exits on
-     * EOF / SO_TIMEOUT / any IO error.  On exit closes the
-     * client socket if it's still ours.
+    /** V4.1 reconstructed readerLoop behavior.
+     * Parameters: Socket,InputStream. Returns: as declared; void methods update module state.
      */
-    private void readerLoop(Socket owned, InputStream is) {
-        byte[] buf = new byte[PKT_SIZE];
-        try {
-            while (running) {
-                int total = 0;
-                while (total < PKT_SIZE) {
-                    int n = is.read(buf, total, PKT_SIZE - total);
-                    if (n < 0) throw new IOException("EOF");
-                    total += n;
-                }
-                handleRendererEvent(owned, buf[0]);
+private void readerLoop(Socket var1, InputStream var2) {
+      byte[] var3 = new byte[48];
+
+      try {
+         while (this.running) {
+            int var4 = 0;
+
+            while (var4 < 48) {
+               int var5 = var2.read(var3, var4, 48 - var4);
+               if (var5 < 0) {
+                  throw new IOException("EOF");
+               }
+
+               var4 += var5;
             }
-        } catch (IOException e) {
-            if (running) {
-                Log.i(TAG, "reader exit: " + e.getClass().getName()
-                        + (e.getMessage() == null ? "" : " " + e.getMessage()));
+
+            if (var3[0] == -124) {
+               this.handleRgiLayout(var1, var3);
+            } else {
+               this.handleRendererEvent(var1, var3[0]);
             }
-        } finally {
-            boolean lostCurrent = false;
-            synchronized (lock) {
-                if (sock == owned) {
-                    closeClientLocked();
-                    lostCurrent = true;
-                }
+         }
+      } catch (IOException var17) {
+         if (this.running) {
+            Log.i("RendererServer", "reader exit: " + var17.getClass().getName() + (var17.getMessage() == null ? "" : " " + var17.getMessage()));
+         }
+      } finally {
+         boolean var8 = false;
+         synchronized (this.lock) {
+            if (this.sock == var1) {
+               this.closeClientLocked();
+               var8 = true;
             }
-            /* A preempted old reader must never report the new socket dead. */
-            if (lostCurrent) notifyStateChanged("disconnected");
-        }
-    }
+         }
+
+         if (var8) {
+            this.notifyStateChanged("disconnected");
+         }
+      }
+   }
+
 
     private void notifyStateChanged(String reason) {
         StateListener l = stateListener;
@@ -444,39 +476,56 @@ public class RendererServer {
         }
         if (changed) notifyStateChanged("disconnect-request");
     }
-
-    /**
-     * Full teardown: close everything (client + server + accept thread).
-     * Call on CarPlay deactivate / HMI shutdown.
-     *
-     * After dispose() the instance is unusable.  Call connect() again
-     * (or build a new instance) to reopen.
+    /** V4.1 reconstructed dispose behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
      */
-    public void dispose() {
-        /* Do NOT send CMD_SHUTDOWN. The CarPlay supervisor owns the renderer and may preserve it
-         * across a fast dio_manager replacement. Close only our sockets. */
-        Thread accept, writer;
-        synchronized (lock) {
-            running = false;
-            ++lifecycleGeneration;
-            everConnected = false;
-            closeClientLocked();
-            if (server != null) {
-                try { server.close(); } catch (Exception e) {}
-                server = null;
+public void dispose() {
+      Thread var1;
+      Thread var2;
+      synchronized (this.lock) {
+         this.running = false;
+         this.lifecycleGeneration++;
+         this.everConnected = false;
+         this.closeClientLocked();
+         if (this.server != null) {
+            try {
+               this.server.close();
+            } catch (Exception var8) {
             }
-            clearWriteQueue();
-            accept = acceptThread; acceptThread = null;
-            writer = writerThread; writerThread = null;
-        }
-        if (accept != null && accept != Thread.currentThread()) {
-            try { accept.join(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        }
-        if (writer != null && writer != Thread.currentThread()) {
-            try { writer.join(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        }
-        notifyStateChanged("disposed");
-    }
+
+            this.server = null;
+         }
+
+         this.clearWriteQueue();
+         var1 = this.acceptThread;
+         this.acceptThread = null;
+         var2 = this.writerThread;
+         this.writerThread = null;
+      }
+
+      if (var1 != null && var1 != Thread.currentThread()) {
+         try {
+            var1.join(500L);
+         } catch (InterruptedException var7) {
+            Thread.currentThread().interrupt();
+         }
+      }
+
+      if (var2 != null && var2 != Thread.currentThread()) {
+         try {
+            var2.join(500L);
+         } catch (InterruptedException var6) {
+            Thread.currentThread().interrupt();
+         }
+      }
+
+      if (dayNightPeer == this) {
+         dayNightPeer = null;
+      }
+
+      this.notifyStateChanged("disposed");
+   }
+
 
     private void closeClientLocked() {
         if (out != null) {
@@ -699,66 +748,256 @@ public class RendererServer {
         writeQueue[writeTail] = null;
         writeCount--;
     }
-
-    private boolean sendPacket(byte[] pkt, boolean beginClear) {
-        synchronized (lock) {
-            if (!running || out == null) return false;
-            synchronized (writeLock) {
-                PendingWrite pending = new PendingWrite();
-                pending.packet = pkt;
-                pending.generation = connectionGeneration;
-                pending.clear = beginClear;
-                // Keep the latest independent state as a whole queue entry.
-                // In particular, a lane hide must survive progress traffic.
-                // Replacing an older snapshot across CLEAR is safe: the new
-                // snapshot stays after that barrier at its original TCP order.
-                if (pkt[0] == CMD_VISIBLE_AREA || pkt[0] == CMD_LANES_BEGIN) {
-                    for (int n = 0; n < writeCount; n++) {
-                        if (writeQueue[(writeHead + n) % WRITE_QUEUE_CAPACITY].packet[0] != pkt[0])
-                            continue;
-                        removePendingWrite(n);
+    /** V4.1 reconstructed sendPacket behavior.
+     * Parameters: byte[],boolean. Returns: as declared; void methods update module state.
+     */
+private boolean sendPacket(byte[] var1, boolean var2) {
+      synchronized (this.lock) {
+         if (this.running && this.out != null) {
+            synchronized (this.writeLock) {
+               RendererServer.PendingWrite var5 = new RendererServer.PendingWrite();
+               var5.packet = var1;
+               var5.generation = this.connectionGeneration;
+               var5.clear = var2;
+               if (var1[0] == 8 || var1[0] == 12 || var1[0] == 18) {
+                  for (int var6 = 0; var6 < this.writeCount; var6++) {
+                     if (this.writeQueue[(this.writeHead + var6) % 32].packet[0] == var1[0]) {
+                        this.removePendingWrite(var6);
                         break;
-                    }
-                }
-                if (pkt[0] == CMD_PROGRESS) {
-                    // Only replace progress belonging to this maneuver. A new
-                    // maneuver embeds its own initial progress; CLEAR is a barrier.
-                    for (int n = writeCount - 1; n >= 0; n--) {
-                        byte command = writeQueue[(writeHead + n) % WRITE_QUEUE_CAPACITY].packet[0];
-                        if (command == CMD_MANEUVER || command == CMD_CLEAR) break;
-                        if (command == CMD_PROGRESS) {
-                            removePendingWrite(n);
-                            break;
-                        }
-                    }
-                }
-                if (writeCount == WRITE_QUEUE_CAPACITY) {
-                    /* Never discard an accepted maneuver: BAPBridge has already
-                     * cached its identity and cannot detect such a loss. Only
-                     * obsolete progress can yield space; otherwise report backpressure. */
-                    int drop = -1;
-                    boolean superseded = pkt[0] == CMD_MANEUVER
-                        || pkt[0] == CMD_CLEAR || pkt[0] == CMD_PROGRESS;
-                    for (int n = writeCount - 1; n >= 0; n--) {
-                        byte command = writeQueue[(writeHead + n) % WRITE_QUEUE_CAPACITY].packet[0];
-                        if (command == CMD_PROGRESS && superseded) drop = n;
-                        if (command == CMD_MANEUVER || command == CMD_CLEAR) superseded = true;
-                    }
-                    if (drop < 0) return false;
-                    removePendingWrite(drop);
-                }
-                if (beginClear) {
-                    frameReady = false;
-                    ++pendingClears;
-                    clearPending = true;
-                    lock.notifyAll();
-                }
-                writeQueue[writeTail] = pending;
-                writeTail = (writeTail + 1) % WRITE_QUEUE_CAPACITY;
-                writeCount++;
-                writeLock.notifyAll();
+                     }
+                  }
+               }
+
+               if (var1[0] == 6) {
+                  for (int var14 = this.writeCount - 1; var14 >= 0; var14--) {
+                     byte var7 = this.writeQueue[(this.writeHead + var14) % 32].packet[0];
+                     if (var7 == 1 || var7 == 7) {
+                        break;
+                     }
+
+                     if (var7 == 6) {
+                        this.removePendingWrite(var14);
+                        break;
+                     }
+                  }
+               }
+
+               if (this.writeCount == 32) {
+                  int var15 = -1;
+                  boolean var16 = var1[0] == 1 || var1[0] == 7 || var1[0] == 6;
+
+                  for (int var8 = this.writeCount - 1; var8 >= 0; var8--) {
+                     byte var9 = this.writeQueue[(this.writeHead + var8) % 32].packet[0];
+                     if (var9 == 6 && var16) {
+                        var15 = var8;
+                     }
+
+                     if (var9 == 1 || var9 == 7) {
+                        var16 = true;
+                     }
+                  }
+
+                  if (var15 < 0) {
+                     return false;
+                  }
+
+                  this.removePendingWrite(var15);
+               }
+
+               if (var2) {
+                  this.frameReady = false;
+                  this.pendingClears++;
+                  this.clearPending = true;
+                  this.lock.notifyAll();
+               }
+
+               this.writeQueue[this.writeTail] = var5;
+               this.writeTail = (this.writeTail + 1) % 32;
+               this.writeCount++;
+               this.writeLock.notifyAll();
             }
-        }
-        return true;
-    }
+
+            return true;
+         } else {
+            return false;
+         }
+      }
+   }
+
+
+
+   private static final byte EVT_RGI_LAYOUT = -124;
+
+   private static final byte CMD_RGI_FIELDS = 16;
+
+   private static final byte CMD_RGI_TEXT = 17;
+
+   private static final byte CMD_DAYNIGHT = 18;
+
+   private static volatile RendererServer dayNightPeer;
+
+   private static final int RGI_TEXT_CHUNK = 40;
+
+   private static final int RGI_TEXT_MAX = 191;
+
+   public static final int RGI_FIELD_ACTION = 3;
+
+   public static final int RGI_FIELD_NEXT_ROAD = 4;
+
+    /** V4.1 reconstructed handleRgiLayout behavior.
+     * Parameters: Socket,byte[]. Returns: as declared; void methods update module state.
+     */
+private void handleRgiLayout(Socket var1, byte[] var2) {
+      synchronized (this.lock) {
+         if (this.sock != var1) {
+            return;
+         }
+      }
+
+      int var12 = var2[2] & 255;
+      ClusterLayerController.setRendererPackStatus(var2[27] & 255);
+      if (var12 != 2) {
+         ClusterLayerController.setGlassLayout(0, 0, null, null, null);
+      } else {
+         int var4 = (var2[3] & 255) << 8 | var2[4] & 255;
+         int var5 = (var2[5] & 255) << 8 | var2[6] & 255;
+         int[] var6 = new int[4];
+         int[] var7 = new int[4];
+         int[] var8 = new int[4];
+
+         for (int var9 = 0; var9 < 4; var9++) {
+            int var10 = 7 + var9 * 5;
+            var6[var9] = var2[var10] & 255;
+            var7[var9] = (short)((var2[var10 + 1] & 255) << 8 | var2[var10 + 2] & 255);
+            var8[var9] = (short)((var2[var10 + 3] & 255) << 8 | var2[var10 + 4] & 255);
+         }
+
+         ClusterLayerController.setGlassLayout(var4, var5, var6, var7, var8);
+      }
+
+      this.notifyStateChanged("rgi-layout");
+   }
+
+
+    /** V4.1 reconstructed sendRgiFields behavior.
+     * Parameters: long,long,int,long,int,int. Returns: as declared; void methods update module state.
+     */
+public boolean sendRgiFields(long var1, long var3, int var5, long var6, int var8, int var9) {
+      return this.sendRgiFields(var1, var3, var5, var6, var8, var9, 0, 0, 0);
+   }
+
+
+    /** V4.1 reconstructed sendRgiFields behavior.
+     * Parameters: long,long,int,long,int,int,int,int,int. Returns: as declared; void methods update module state.
+     */
+public boolean sendRgiFields(long var1, long var3, int var5, long var6, int var8, int var9, int var10, int var11, int var12) {
+      byte[] var13 = new byte[48];
+      var13[0] = 16;
+      putU32(var13, 2, var1);
+      putU32(var13, 6, var3);
+      var13[10] = (byte)(var5 >>> 8 & 0xFF);
+      var13[11] = (byte)(var5 & 0xFF);
+      putU32(var13, 12, var6);
+      var13[16] = (byte)(var8 & 0xFF);
+      var13[17] = (byte)(var9 & 0xFF);
+      var13[18] = (byte)(var10 & 0xFF);
+      var13[19] = (byte)var11;
+      var13[20] = (byte)(var12 >>> 8 & 0xFF);
+      var13[21] = (byte)(var12 & 0xFF);
+      return this.sendPacket(var13);
+   }
+
+
+    /** V4.1 reconstructed utf8Within behavior.
+     * Parameters: String,int. Returns: as declared; void methods update module state.
+     */
+static byte[] utf8Within(String var0, int var1) {
+      if (var0 == null) {
+         return new byte[0];
+      } else {
+         try {
+            byte[] var2 = var0.getBytes("UTF-8");
+            if (var2.length <= var1) {
+               return var2;
+            } else {
+               int var3 = var1;
+
+               while (var3 > 0 && (var2[var3] & 192) == 128) {
+                  var3--;
+               }
+
+               byte[] var4 = new byte[var3];
+               System.arraycopy(var2, 0, var4, 0, var3);
+               return var4;
+            }
+         } catch (UnsupportedEncodingException var5) {
+            return new byte[0];
+         }
+      }
+   }
+
+
+    /** V4.1 reconstructed sendRgiText behavior.
+     * Parameters: int,String. Returns: as declared; void methods update module state.
+     */
+public boolean sendRgiText(int var1, String var2) {
+      byte[] var3 = utf8Within(var2, 191);
+      int var4 = 0;
+
+      do {
+         int var5 = var3.length - var4;
+         if (var5 > 40) {
+            var5 = 40;
+         }
+
+         byte[] var6 = new byte[48];
+         var6[0] = 17;
+         var6[2] = (byte)var1;
+         var6[3] = (byte)(var3.length >>> 8 & 0xFF);
+         var6[4] = (byte)(var3.length & 0xFF);
+         var6[5] = (byte)(var4 >>> 8 & 0xFF);
+         var6[6] = (byte)(var4 & 0xFF);
+         var6[7] = (byte)var5;
+         System.arraycopy(var3, var4, var6, 8, var5);
+         if (!this.sendPacket(var6)) {
+            return false;
+         }
+
+         var4 += var5;
+      } while (var4 < var3.length);
+
+      return true;
+   }
+
+
+    /** V4.1 reconstructed putU32 behavior.
+     * Parameters: byte[],int,long. Returns: as declared; void methods update module state.
+     */
+private static void putU32(byte[] var0, int var1, long var2) {
+      var0[var1] = (byte)(var2 >>> 24 & 255L);
+      var0[var1 + 1] = (byte)(var2 >>> 16 & 255L);
+      var0[var1 + 2] = (byte)(var2 >>> 8 & 255L);
+      var0[var1 + 3] = (byte)(var2 & 255L);
+   }
+
+
+    /** V4.1 reconstructed dayNightChanged behavior.
+     * Parameters: int. Returns: as declared; void methods update module state.
+     */
+public static boolean dayNightChanged(int var0) {
+      RendererServer var1 = dayNightPeer;
+      return var1 == null || !var1.isConnected() || var1.sendDayNight(var0);
+   }
+
+
+    /** V4.1 reconstructed sendDayNight behavior.
+     * Parameters: int. Returns: as declared; void methods update module state.
+     */
+private boolean sendDayNight(int var1) {
+      byte[] var2 = new byte[48];
+      var2[0] = 18;
+      var2[2] = (byte)var1;
+      return this.sendPacket(var2);
+   }
+
 }

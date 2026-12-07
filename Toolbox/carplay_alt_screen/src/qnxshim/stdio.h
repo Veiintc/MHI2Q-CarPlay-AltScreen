@@ -7,6 +7,7 @@ typedef struct _QFILE FILE;
 extern FILE *fopen(const char *path, const char *mode);
 extern int fclose(FILE *stream);
 extern int fflush(FILE *stream);
+extern int ferror(FILE *stream);
 extern int fgetc(FILE *stream);
 extern int fputc(int c, FILE *stream);
 extern char *fgets(char *s, int size, FILE *stream);

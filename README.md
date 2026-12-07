@@ -1,8 +1,19 @@
-# MIB2 Toolbox — CarPlay AltScreen V3.8 Fix1
+# MIB2 Toolbox — CarPlay AltScreen V4.2
 
 [English](README_EN.md) | **简体中文**
 
 本项目面向 Audi **MHI2Q** 平台，用于将 **CarPlay 原生 AltScreen / 第二屏导航画面**直接显示至车辆的 **Virtual Cockpit**。核心显示链路已完成实车验证。操作前请完整阅读本说明。
+
+**V4.2 更新（说人话版）：**
+
+- **iPhone 可以无线连车机**——集成了 [LuKa 的无线接收器](https://github.com/luka-dev/mib2q-carplay-rgi)。有线和无线可分别开关，沿用原 AltScreen 仪表第二屏和方向盘滚轮缩放。
+- **常用页面可以用中控实体键直达**——CarPlay 连着时，短按 NAV/MAP 打开导航，MEDIA 打开正在播放，TEL 打开电话，RADIO 打开媒体。开关默认关闭，保存后立即生效。
+- **触摸板小圆点点下去有反馈了**——滑动唤出圆点，按下旋钮点击时圆点会短暂放大，按住旋钮滑动可以拖动。支持双指同向滑动，捏合缩放需要接收器启用双触点输入。
+- **仪表地图和转向提示可以分开调**——关闭 CarPlay 仪表地图后可继续显示原车地图和独立的 RGI 转向箭头。远距离转向预览可选始终显示下一转向，或距离远时显示沿道路方向。导航时自动隐藏地图卡片暂不可用。
+- **设置在车机里按用途分好了**——CarPlay 设置分为「按键与触摸板」「导航与转向提示」「第二屏显示」「系统操作」「无线设置」。系统操作支持打开绿菜单、红菜单和重启 MMI。
+- **一张 SD 卡就能装整套、还原和采集日志**——沿用绿菜单的 `Update Toolbox` 和 `MMI-Cockpit-Carplay`。安装前会备份，异常日志和无线性能记录可存到 SD 卡并自动轮换。
+
+详见 [V4.2 SD 卡安装、还原与诊断](Tools/v42-sd/README.md)。
 
 **V3.8 Fix1 更新（修了这些现象，说人话版）：**
 - **CarPlay 来电时在仪表或方向盘上按"接听"，接通一两秒后电话自己挂断**——现在接通后一直保持，直到你自己挂断。（已实车验证）
@@ -290,6 +301,8 @@ bash Tools/build_rgi_qnx.sh    # RGI hook + 渲染器 → libcarplay_rgi_meta.so
 
 ## 安装与测试
 
+**V4.2 整合包**请按 [V4.2 SD 卡安装说明](Tools/v42-sd/README.md) 操作。将安装包解压到 FAT32 SD 卡根目录，先执行绿菜单的 `MQBCoding → Update Toolbox`，再进入 `MQBCoding → Customization → MMI-Cockpit-Carplay` 选择 `INSTALL`。安装器按车机组件指纹匹配兼容清单。还原使用同一菜单的 `RESTORE ORIGINAL`，恢复到本次安装前的状态。下文保留 V3.8 Fix1 的安装流程，供使用旧版包时参考。
+
 > [!IMPORTANT]
 > **本仓库现在只提供 CarPlay AltScreen 覆盖包，不再包含完整 MIB2 Toolbox 安装器。**
 >
@@ -504,6 +517,14 @@ main
 当前公开版本以稳定、可安装、可恢复为优先目标。
 
 ### 更新记录
+
+**V4.2**
+
+- 集成 LuKa 无线 CarPlay 接收器。蓝牙用于配对和重连，Wi-Fi 承载无线会话。无线和 USB 开关在下次接入生效。「连接后关闭蓝牙」默认关闭，开启后须确认 Wi-Fi 双向通信并收到手机请求才允许断开蓝牙。
+- 保留 Private111 仪表第二屏和方向盘滚轮缩放。仪表地图总开关及第二屏帧率、分辨率、物理尺寸在重启 MMI 后应用。远距离转向预览随下一次 RGI 导航更新应用。
+- 实体按键直达保存后立即生效，长按与通话期间的 TEL 仍走原车逻辑。触摸板模式保存后重连 CarPlay 生效。
+- 绿菜单统一安装、备份、还原和失败回退。`COLLECT INCIDENT` 采集异常，`COLLECT WIRELESS USAGE` 在后台记录 60 秒 CPU、进程内存估算、无线接口和收发流量。每类记录保留三份，`.0` 最新。
+- 早期试装已在实车显示有线和无线双屏。V4.2 整合包已通过本地安装和还原演练，持续出图、滚轮缩放、双指手势和重启后无线自动重连待使用整包实车复测。
 
 **V3.8 Fix1**
 

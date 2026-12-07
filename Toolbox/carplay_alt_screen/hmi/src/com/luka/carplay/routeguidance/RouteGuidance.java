@@ -16,6 +16,11 @@
  */
 package com.luka.carplay.routeguidance;
 
+import com.luka.carplay.cluster.ClusterLayerController;
+import com.luka.carplay.core.ScreenModule;
+import com.luka.carplay.framework.CrashTrace;
+import com.luka.carplay.framework.ElapsedClock;
+
 import com.luka.carplay.bus.CarplayBus;
 import com.luka.carplay.framework.Log;
 
@@ -101,217 +106,176 @@ public class RouteGuidance implements CarplayBus.Listener {
     /* Parsed state (reused to avoid allocations) */
     private State state = new State();
 
-    /* ============================================================
-     * State Container
-     * ============================================================ */
+   public static class State {
+      public static final int DIRTY_ROUTE_STATE = 1;
+      public static final int DIRTY_MANEUVER_STATE = 2;
+      public static final int DIRTY_MANEUVER_COUNT = 4;
+      public static final int DIRTY_MANEUVER_LIST = 8;
+      public static final int DIRTY_DIST_DEST = 16;
+      public static final int DIRTY_DIST_MAN = 128;
+      public static final int DIRTY_ETA = 1024;
+      public static final int DIRTY_TIME_REMAINING = 2048;
+      public static final int DIRTY_CURRENT_ROAD = 4096;
+      public static final int DIRTY_DESTINATION = 8192;
+      public static final int DIRTY_DISCONNECT = 16384;
+      public static final int DIRTY_MANEUVER_ICON = 32768;
+      public static final int DIRTY_MANEUVER_TEXT = 65536;
+      public static final int DIRTY_VISIBLE_IN_APP = 131072;
+      public static final int DIRTY_SOURCE_SUPPORTS_RG = 1048576;
+      public static final int DIRTY_LANE_GUIDANCE = 2097152;
+      public static final int MAN_DIR_ICON = 1;
+      public static final int MAN_DIR_TEXT = 2;
+      public int dirtyMask = 0;
+      public int[] mDirty = new int[32];
+      public int routeState = -1;
+      public long routeGeneration = -1L;
+      public int maneuverState = -1;
+      public int maneuverCount = 0;
+      public int[] maneuverOrder = null;
+      public int visibleInApp = -1;
+      public int sourceSupportsRg = -1;
+      public int laneGuidanceShowing = -1;
+      public int laneGuidanceTotal = -1;
+      public int laneGuidanceIndex = -1;
+      public int laneGuidanceSlot = -1;
+      public int distDestM = -1;
+      public int distManeuverM = -1;
+      public int etaSeconds = -1;
+      public int etaRawSeconds = -1;
+      final EtaClock etaClock = new EtaClock();
+      public long timeRemainingSeconds = -1L;
+      public long timeRemainingSampleSeconds = -1L;
+      public String currentRoad = null;
+      public String destination = null;
+      public String sourceName = null;
+      public String disconnectReason = null;
+      public int[] mType = new int[32];
+      public int[] mTurnAngle = new int[32];
+      public boolean[] mTurnAnglePresent = new boolean[32];
+      public int[] mZLevel = new int[32];
+      public int[] mJunctionType = new int[32];
+      public int[] mDrivingSide = new int[32];
+      public int[] mDistance = new int[32];
+      public String[] mName = new String[32];
+      public String[] mAfterRoad = new String[32];
+      public String[] mExitInfo = new String[32];
+      public int[][] mJunctionAngles = new int[32][];
+      public int[] mExitAngle = new int[32];
+      public int[] mLinkedLaneGuidanceIndex = new int[32];
+      public int[] mLinkedLaneGuidanceSlot = new int[32];
+      public int[] mVer = new int[32];
+      public int[][] mLanePositions = new int[32][];
+      public int[] mLaneCount = new int[32];
+      public int[][] mLaneDirections = new int[32][];
+      public int[][] mLaneStatus = new int[32][];
+      public int[][][] mLaneAngles = new int[32][][];
+      public int[] lgIndex = new int[32];
+      public int[][] lgLanePositions = new int[32][];
+      public int[] lgLaneCount = new int[32];
+      public int[] lgLaneComplete = new int[32];
+      public int[][] lgLaneDirections = new int[32][];
+      public int[][] lgLaneStatus = new int[32][];
+      public int[][][] lgLaneAngles = new int[32][][];
 
-    public static class State {
-        /* Dirty flags (top-level) */
-        public static final int DIRTY_ROUTE_STATE      = 1 << 0;
-        public static final int DIRTY_MANEUVER_STATE   = 1 << 1;
-        public static final int DIRTY_MANEUVER_COUNT   = 1 << 2;
-        public static final int DIRTY_MANEUVER_LIST    = 1 << 3;
-        public static final int DIRTY_DIST_DEST        = 1 << 4;
-        public static final int DIRTY_DIST_MAN         = 1 << 7;
-        public static final int DIRTY_ETA              = 1 << 10;
-        public static final int DIRTY_TIME_REMAINING   = 1 << 11;
-        public static final int DIRTY_CURRENT_ROAD     = 1 << 12;
-        public static final int DIRTY_DESTINATION      = 1 << 13;
-        public static final int DIRTY_DISCONNECT       = 1 << 14;
-        public static final int DIRTY_MANEUVER_ICON    = 1 << 15;
-        public static final int DIRTY_MANEUVER_TEXT    = 1 << 16;
-        public static final int DIRTY_VISIBLE_IN_APP   = 1 << 17;
-        public static final int DIRTY_SOURCE_SUPPORTS_RG = 1 << 20;
-        public static final int DIRTY_LANE_GUIDANCE    = 1 << 21;
+      public State() {
+         this.reset();
+      }
 
-        /* Per-maneuver dirty */
-        public static final int MAN_DIR_ICON = 1;
-        public static final int MAN_DIR_TEXT = 2;
+      public void reset() {
+         this.routeState = -1;
+         this.routeGeneration = -1L;
+         this.maneuverState = -1;
+         this.maneuverCount = 0;
+         this.maneuverOrder = null;
+         this.distDestM = -1;
+         this.distManeuverM = -1;
+         this.etaSeconds = -1;
+         this.etaRawSeconds = -1;
+         this.etaClock.reset();
+         this.timeRemainingSeconds = -1L;
+         this.timeRemainingSampleSeconds = -1L;
+         this.currentRoad = null;
+         this.destination = null;
+         this.disconnectReason = null;
+         this.visibleInApp = -1;
+         this.sourceSupportsRg = -1;
+         this.laneGuidanceShowing = -1;
+         this.laneGuidanceTotal = -1;
+         this.laneGuidanceIndex = -1;
+         this.laneGuidanceSlot = -1;
+         this.clearAllManeuverSlots();
+         this.clearDirty();
+      }
 
-        public int dirtyMask = 0;
-        public int[] mDirty = new int[MAX_MANEUVERS];
+      public void clearAllManeuverSlots() {
+         for (int var1 = 0; var1 < 32; var1++) {
+            this.clearManeuverSlot(var1);
+            this.lgIndex[var1] = -1;
+            this.lgLanePositions[var1] = null;
+            this.lgLaneCount[var1] = -1;
+            this.lgLaneComplete[var1] = -1;
+            this.lgLaneDirections[var1] = null;
+            this.lgLaneStatus[var1] = null;
+            this.lgLaneAngles[var1] = (int[][])null;
+         }
+      }
 
-        /* Route */
-        public int routeState = -1;
-        public long routeGeneration = -1L;
-        public int maneuverState = -1;
-        public int maneuverCount = 0;
-        public int[] maneuverOrder = null;
-        public int visibleInApp = -1;
-        public int sourceSupportsRg = -1;
-        public int laneGuidanceShowing = -1;
-        public int laneGuidanceTotal = -1;
-        public int laneGuidanceIndex = -1;
-        public int laneGuidanceSlot = -1;
+      public void clearManeuverSlot(int var1) {
+         this.mType[var1] = -1;
+         this.mTurnAngle[var1] = -1;
+         this.mTurnAnglePresent[var1] = false;
+         this.mZLevel[var1] = -1;
+         this.mJunctionType[var1] = -1;
+         this.mDrivingSide[var1] = -1;
+         this.mDistance[var1] = -1;
+         this.mName[var1] = null;
+         this.mAfterRoad[var1] = null;
+         this.mExitInfo[var1] = null;
+         this.mJunctionAngles[var1] = null;
+         this.mExitAngle[var1] = 1000;
+         this.mVer[var1] = -1;
+         this.mLinkedLaneGuidanceIndex[var1] = -1;
+         this.mLinkedLaneGuidanceSlot[var1] = -1;
+         this.mLanePositions[var1] = null;
+         this.mLaneCount[var1] = -1;
+         this.mLaneDirections[var1] = null;
+         this.mLaneStatus[var1] = null;
+         this.mLaneAngles[var1] = (int[][])null;
+      }
 
-        /* Distance to destination */
-        public int distDestM = -1;
+      public void clearDirty() {
+         this.dirtyMask = 0;
 
-        /* Distance to maneuver */
-        public int distManeuverM = -1;
+         for (int var1 = 0; var1 < 32; var1++) {
+            this.mDirty[var1] = 0;
+         }
+      }
 
-        /* Time */
-        public int etaSeconds = -1;
-        public long timeRemainingSeconds = -1;
-        public long timeRemainingSampleSeconds = -1L;
+      public void markDirty(int var1) {
+         this.dirtyMask |= var1;
+      }
 
-        /* Roads */
-        public String currentRoad = null;
-        public String destination = null;
-
-        /* Disconnect reason */
-        public String disconnectReason = null;
-
-        /* Maneuvers */
-        public int[] mType = new int[MAX_MANEUVERS];
-        public int[] mTurnAngle = new int[MAX_MANEUVERS];
-        /* Distinguish a received -1 degree value from the legacy empty-slot -1. */
-        public boolean[] mTurnAnglePresent = new boolean[MAX_MANEUVERS];
-        /* Z-LevelGuidance: 0=none, 1=up, 2=down, -1=unknown */
-        public int[] mZLevel = new int[MAX_MANEUVERS];
-        public int[] mJunctionType = new int[MAX_MANEUVERS];
-        public int[] mDrivingSide = new int[MAX_MANEUVERS];
-        public int[] mDistance = new int[MAX_MANEUVERS];
-        public String[] mName = new String[MAX_MANEUVERS];
-        public String[] mAfterRoad = new String[MAX_MANEUVERS];
-        public String[] mExitInfo = new String[MAX_MANEUVERS];
-        public int[][] mJunctionAngles = new int[MAX_MANEUVERS][];
-        /*
-         * Junction element exit angle in degrees.
-         * MHI3 dio_manager uses sentinel 1000 when the field is missing.
-         */
-        public int[] mExitAngle = new int[MAX_MANEUVERS];
-        public int[] mLinkedLaneGuidanceIndex = new int[MAX_MANEUVERS];
-        public int[] mLinkedLaneGuidanceSlot = new int[MAX_MANEUVERS];
-        /* Slot version: bumps in C hook when a different iOS maneuver is assigned to a slot.
-         * Detects maneuver transitions even when type/angles are identical. */
-        public int[] mVer = new int[MAX_MANEUVERS];
-
-        public int[][] mLanePositions = new int[MAX_MANEUVERS][];
-        public int[] mLaneCount = new int[MAX_MANEUVERS];
-        public int[][] mLaneDirections = new int[MAX_MANEUVERS][];
-        public int[][] mLaneStatus = new int[MAX_MANEUVERS][];
-        /*
-         * Per-lane angle vectors from 0x5204 lane informations.
-         * Format on the bus: lane0 comma-list, lanes separated by '|'
-         * Example: "1000|40,20|"
-         */
-        public int[][][] mLaneAngles = new int[MAX_MANEUVERS][][];
-
-        /*
-         * Lane-guidance cache keyed by iOS composedGuidanceEventIndex.
-         * These lg* arrays are separate from maneuver slots: CarPlay can send
-         * lane event 0 while maneuver slot 0 currently belongs to iOS
-         * maneuver 2 after reconnect/reroute.
-         */
-        public int[] lgIndex = new int[MAX_MANEUVERS];
-        public int[][] lgLanePositions = new int[MAX_MANEUVERS][];
-        public int[] lgLaneCount = new int[MAX_MANEUVERS];
-        public int[] lgLaneComplete = new int[MAX_MANEUVERS];
-        public int[][] lgLaneDirections = new int[MAX_MANEUVERS][];
-        public int[][] lgLaneStatus = new int[MAX_MANEUVERS][];
-        public int[][][] lgLaneAngles = new int[MAX_MANEUVERS][][];
-
-        public State() {
-            reset();
-        }
-
-        public void reset() {
-            routeState = -1;
-            routeGeneration = -1L;
-            maneuverState = -1;
-            maneuverCount = 0;
-            maneuverOrder = null;
-            distDestM = -1;
-            distManeuverM = -1;
-            etaSeconds = -1;
-            timeRemainingSeconds = -1;
-            timeRemainingSampleSeconds = -1L;
-            currentRoad = null;
-            destination = null;
-            disconnectReason = null;
-            visibleInApp = -1;
-            sourceSupportsRg = -1;
-            laneGuidanceShowing = -1;
-            laneGuidanceTotal = -1;
-            laneGuidanceIndex = -1;
-            laneGuidanceSlot = -1;
-            clearAllManeuverSlots();
-            clearDirty();
-        }
-
-        /* Reset per-maneuver and per-lane-cache arrays to their initial
-         * empty values without touching dirty flags or top-level fields.
-         * Shared between full reset() and the source_supports_rg=0
-         * hard-clear path in parse(). */
-        public void clearAllManeuverSlots() {
-            for (int i = 0; i < MAX_MANEUVERS; i++) {
-                clearManeuverSlot(i);
-                lgIndex[i] = -1;
-                lgLanePositions[i] = null;
-                lgLaneCount[i] = -1;
-                lgLaneComplete[i] = -1;
-                lgLaneDirections[i] = null;
-                lgLaneStatus[i] = null;
-                lgLaneAngles[i] = null;
+      public void markManeuverDirty(int var1, int var2) {
+         if (var1 >= 0 && var1 < 32) {
+            this.mDirty[var1] = this.mDirty[var1] | var2;
+            if ((var2 & 1) != 0) {
+               this.dirtyMask |= 32768;
             }
-        }
 
-        /** Reset a reassigned maneuver without touching independent lane events. */
-        public void clearManeuverSlot(int i) {
-            mType[i] = -1;
-            mTurnAngle[i] = -1;
-            mTurnAnglePresent[i] = false;
-            mZLevel[i] = -1;
-            mJunctionType[i] = -1;
-            mDrivingSide[i] = -1;
-            mDistance[i] = -1;
-            mName[i] = null;
-            mAfterRoad[i] = null;
-            mExitInfo[i] = null;
-            mJunctionAngles[i] = null;
-            mExitAngle[i] = 1000;
-            mVer[i] = -1;
-            mLinkedLaneGuidanceIndex[i] = -1;
-            mLinkedLaneGuidanceSlot[i] = -1;
-            mLanePositions[i] = null;
-            mLaneCount[i] = -1;
-            mLaneDirections[i] = null;
-            mLaneStatus[i] = null;
-            mLaneAngles[i] = null;
-        }
-
-        public void clearDirty() {
-            dirtyMask = 0;
-            for (int i = 0; i < MAX_MANEUVERS; i++) {
-                mDirty[i] = 0;
+            if ((var2 & 2) != 0) {
+               this.dirtyMask |= 65536;
             }
-        }
+         }
+      }
 
-        public void markDirty(int flag) {
-            dirtyMask |= flag;
-        }
+      public void markAllDirtyForReplay() {
+         this.dirtyMask |= 3390623;
 
-        public void markManeuverDirty(int idx, int flag) {
-            if (idx < 0 || idx >= MAX_MANEUVERS) return;
-            mDirty[idx] |= flag;
-            if ((flag & MAN_DIR_ICON) != 0) dirtyMask |= DIRTY_MANEUVER_ICON;
-            if ((flag & MAN_DIR_TEXT) != 0) dirtyMask |= DIRTY_MANEUVER_TEXT;
-        }
-
-        /** Re-publish the cached full snapshot after a late renderer connection/restart. */
-        public void markAllDirtyForReplay() {
-            dirtyMask |= DIRTY_ROUTE_STATE | DIRTY_MANEUVER_STATE | DIRTY_MANEUVER_COUNT
-                | DIRTY_MANEUVER_LIST | DIRTY_DIST_DEST | DIRTY_DIST_MAN | DIRTY_ETA
-                | DIRTY_TIME_REMAINING | DIRTY_CURRENT_ROAD | DIRTY_DESTINATION
-                | DIRTY_MANEUVER_ICON | DIRTY_MANEUVER_TEXT | DIRTY_VISIBLE_IN_APP
-                | DIRTY_SOURCE_SUPPORTS_RG | DIRTY_LANE_GUIDANCE;
-            for (int i = 0; i < MAX_MANEUVERS; i++) {
-                mDirty[i] |= MAN_DIR_ICON | MAN_DIR_TEXT;
-            }
-        }
-
-    }
+         for (int var1 = 0; var1 < 32; var1++) {
+            this.mDirty[var1] = this.mDirty[var1] | 3;
+         }
+      }
+   }
 
     /* ============================================================
      * Lifecycle
@@ -488,169 +452,186 @@ public class RouteGuidance implements CarplayBus.Listener {
     /** @return true once the RG gate is actually shut (else caller retries). */
     public boolean engageTakeover()    { return bap != null && bap.engageTakeover(); }
     public void    disengageTakeover() { if (bap != null) bap.disengageTakeover(); }
+    /** V4.1 reconstructed onFrame behavior.
+     * Parameters: int,int,byte[],int. Returns: as declared; void methods update module state.
+     */
+public synchronized void onFrame(int var1, int var2, byte[] var3, int var4) {
+      if (this.running) {
+         if (var1 == 32) {
+            CarplayBus.Data var5 = CarplayBus.parseText(var3, var4);
+            if (var5 != null) {
+               this.parse(var5);
+               if (this.state.dirtyMask == 0) {
+                  if (this.rgActive && !this.presentationConfirmed) {
+                     this.requestPresentationCheck("empty-rgi-delta");
+                  }
+               } else if (this.state.disconnectReason != null) {
+                  CrashTrace.step("RG disconnect reason=" + this.state.disconnectReason);
+                  this.resetInfoPresentation();
+                  if (this.bap != null) {
+                     this.bap.onStop();
+                     this.bap.onShutdown();
+                  }
 
-    /* ============================================================
-     * CarplayBus Listener
-     * ============================================================ */
+                  this.rgActive = false;
+                  this.presentationConfirmed = false;
+                  this.routeWantsActive = false;
+                  ScreenModule.setNavActive(false);
+                  this.hasRouteUpdate = false;
+                  this.state.reset();
+               } else {
+                  int var6 = 1212431;
+                  boolean var7 = (this.state.dirtyMask & var6) != 0;
+                  if (var7) {
+                     boolean var8 = (this.state.dirtyMask & 4) != 0 && this.state.maneuverCount == 0;
+                     boolean var9 = this.state.routeState >= 1
+                        || this.state.maneuverCount > 0
+                        || this.state.maneuverOrder != null && this.state.maneuverOrder.length > 0;
+                     boolean var10 = this.state.visibleInApp >= 0;
+                     boolean var11;
+                     if (!var10) {
+                        var11 = var9;
+                        if (var8 && this.state.routeState < 1) {
+                           var11 = false;
+                        }
+                     } else {
+                        var11 = this.state.visibleInApp != 0 || var9;
+                     }
 
-    public synchronized void onFrame(int type, int flags, byte[] payload, int len) {
-        if (!running) return;
-        if (type != CarplayBus.EVT_RGD_UPDATE) return;
-        CarplayBus.Data d = CarplayBus.parseText(payload, len);
-        if (d == null) return;
+                     if (this.state.sourceSupportsRg == 0) {
+                        var11 = false;
+                     }
 
-        /* Parse into state (delta) */
-        parse(d);
-        if (state.dirtyMask == 0) {
-            if (rgActive && !presentationConfirmed) requestPresentationCheck("empty-rgi-delta");
-            return;
-        }
+                     if (this.state.routeState == 0) {
+                        var11 = false;
+                     }
 
-        /* Check for disconnect */
-        if (state.disconnectReason != null) {
-            resetInfoPresentation();
-            if (bap != null) { bap.onStop(); bap.onShutdown(); }
-            rgActive = false;
-            presentationConfirmed = false;
-            routeWantsActive = false;
-            com.luka.carplay.core.ScreenModule.setNavActive(false);  /* hide layers (stock ctx 74) */
-            hasRouteUpdate = false;
-            state.reset();
-            return;
-        }
+                     if (!var11 && this.routeWantsActive) {
+                        this.resetInfoPresentation();
+                     }
 
-        /*
-         * Start/stop gating:
-         * - Prefer explicit active authority from visible_in_app (native-like TBT_Active semantics).
-         * - Fall back to route/maneuver heuristics only when visible_in_app is unknown.
-         * - iOS can emit metadata-only bus updates (component_ids/current_road/etc) even when not navigating.
-         *
-         * Only change RG active state when we received an activation-relevant delta.
-         */
-        int actMask = State.DIRTY_ROUTE_STATE
-            | State.DIRTY_MANEUVER_STATE
-            | State.DIRTY_MANEUVER_COUNT
-            | State.DIRTY_MANEUVER_LIST
-            | State.DIRTY_MANEUVER_ICON
-            | State.DIRTY_VISIBLE_IN_APP
-            | State.DIRTY_SOURCE_SUPPORTS_RG;
-        boolean hasActivationDelta = (state.dirtyMask & actMask) != 0;
+                     if (!var11) {
+                        this.bapStartPendingLogged = false;
+                     }
 
-        if (hasActivationDelta) {
-            boolean explicitClear = ((state.dirtyMask & State.DIRTY_MANEUVER_COUNT) != 0)
-                && (state.maneuverCount == 0);
+                     this.routeWantsActive = var11;
+                     if (!this.running) {
+                        this.state.clearDirty();
+                        return;
+                     }
 
-            /*
-             * visible_in_app is iAP2 RouteGuidanceUpdate TLV 0x0F.  Verified against Apple's own
-             * source (accessoryd 23G71, +[ACCNavigationRouteGuidanceUpdateInfo keyForType:] case 0xF):
-             * it is ACCNav_RGUpdate_RouteGuidanceBeingShownInApp -- whether the nav app's guidance UI
-             * is currently ON SCREEN, NOT whether a route is active.  iOS sends it 0 for third-party
-             * maps and whenever the nav app isn't the foreground CarPlay app, even mid-route, so it
-             * must NOT override an otherwise-active route (issue #8: 3rd-party nav on iOS 26+ showed
-             * cached info then vanished within a second).  Route activity comes from the separate
-             * fields RouteGuidanceState / ManeuverCount / maneuver list.
-             */
-            boolean routeLooksActive = (state.routeState >= ROUTE_STATE_ROUTE_SET)
-                || (state.maneuverCount > 0)
-                || (state.maneuverOrder != null && state.maneuverOrder.length > 0);
-            boolean hasActiveAuthority = (state.visibleInApp >= 0);
-            boolean wantActive;
-            if (hasActiveAuthority) {
-                /* being-shown-in-app=1 activates; being-shown-in-app=0 only deactivates when the
-                 * route itself no longer looks active (real end-of-route is still caught by the
-                 * routeState==NO_ROUTE_SET hard override below). */
-                wantActive = (state.visibleInApp != 0) || routeLooksActive;
-            } else {
-                wantActive = routeLooksActive;
-                if (explicitClear && state.routeState < ROUTE_STATE_ROUTE_SET) {
-                    wantActive = false;
-                }
+                     if (var11 && !this.rgActive) {
+                        Log.i(
+                           "RouteGuidance",
+                           "RG activate: route_state="
+                              + this.state.routeState
+                              + " maneuver_count="
+                              + this.state.maneuverCount
+                              + " visible_in_app="
+                              + this.state.visibleInApp
+                              + " source_supports_rg="
+                              + this.state.sourceSupportsRg
+                        );
+                        this.presentationConfirmed = false;
+                        CrashTrace.step(
+                           "RG activate begin textOnly="
+                              + this.textOnly
+                              + " route_state="
+                              + this.state.routeState
+                              + " maneuver_count="
+                              + this.state.maneuverCount
+                              + " visible_in_app="
+                              + this.state.visibleInApp
+                              + " source_supports_rg="
+                              + this.state.sourceSupportsRg
+                        );
+                        this.rgActive = this.bap != null && this.bap.onStart();
+                        CrashTrace.step("RG activate end rgActive=" + this.rgActive);
+                        if (!this.textOnly) {
+                           ScreenModule.setNavActive(this.rgActive);
+                        }
+
+                        if (!this.rgActive) {
+                           if (!this.bapStartPendingLogged) {
+                              Log.w("RouteGuidance", "RG activation pending: BAP start did not complete; keeping ctx 74");
+                              this.bapStartPendingLogged = true;
+                           }
+
+                           this.requestPresentationCheck("bap-start-pending");
+                        } else {
+                           this.bapStartPendingLogged = false;
+                        }
+                     } else if (!var11 && this.rgActive) {
+                        Log.i(
+                           "RouteGuidance",
+                           "RG deactivate: route_state="
+                              + this.state.routeState
+                              + " maneuver_count="
+                              + this.state.maneuverCount
+                              + " visible_in_app="
+                              + this.state.visibleInApp
+                              + " source_supports_rg="
+                              + this.state.sourceSupportsRg
+                        );
+                        CrashTrace.step("RG deactivate route_state=" + this.state.routeState + " maneuver_count=" + this.state.maneuverCount);
+                        if (this.bap != null) {
+                           this.bap.onStop();
+                           this.bap.onRouteEnd();
+                        }
+
+                        this.rgActive = false;
+                        this.presentationConfirmed = false;
+                        ScreenModule.setNavActive(false);
+                     }
+                  }
+
+                  if (!this.rgActive) {
+                     this.state.clearDirty();
+                  } else {
+                     if (this.bap != null) {
+                        if (!this.presentationConfirmed || !this.bap.isPresentationReady()) {
+                           this.bap.suspendPositionScroll();
+                        }
+
+                        CrashTrace.step("RG update begin dirty=0x" + Integer.toHexString(this.state.dirtyMask) + " route_state=" + this.state.routeState);
+                        boolean var12 = this.bap.update(this.state);
+                        CrashTrace.step("RG update end published=" + var12);
+                        boolean var13 = this.bap.isPresentationReady();
+                        boolean var14 = var13 && (this.presentationConfirmed || var12);
+                        if (var14 != this.presentationConfirmed) {
+                           this.presentationConfirmed = var14;
+                           if (var14 && !this.textOnly) {
+                              ScreenModule.onRendererFrameReady();
+                           }
+
+                           if (var14 && this.textOnly) {
+                              Log.i("RouteGuidance", "Lower-bar text CONFIRMED: FctID 19 route text published");
+                           } else if (var14) {
+                              Log.i("RouteGuidance", "RG presentation CONFIRMED: BAP snapshot published + popup frame ready");
+                           } else {
+                              Log.w("RouteGuidance", "RG presentation lost: keeping route state and ctx 80");
+                           }
+                        }
+
+                        if (var12) {
+                           this.state.clearDirty();
+                        }
+
+                        if (this.bap.takePositionScrollChange() || !var14) {
+                           this.wakePositionScroll();
+                        }
+
+                        if (!var14 || !var12) {
+                           this.requestPresentationCheck("presentation-update-pending");
+                        }
+                     }
+                  }
+               }
             }
-            if (state.sourceSupportsRg == 0) wantActive = false;
+         }
+      }
+   }
 
-            /* route_state=0 (NO_ROUTE_SET) is authoritative -- no route means
-             * nothing to show, regardless of stale visible_in_app from C hook. */
-            if (state.routeState == ROUTE_STATE_NO_ROUTE_SET) wantActive = false;
-            if (!wantActive && routeWantsActive) resetInfoPresentation();
-            if (!wantActive) bapStartPendingLogged = false;
-            routeWantsActive = wantActive;
-
-            /* Re-check running: a frame captured by the bus dispatcher just before stop()
-             * must not resurrect the bridge (bap.onStart re-shuts the gate + relaunches the
-             * renderer) after disconnect already tore it down.  running is volatile and stop()
-             * clears it before bap teardown. */
-            if (!running) { state.clearDirty(); return; }
-
-            if (wantActive && !rgActive) {
-                Log.i(TAG, "RG activate: route_state=" + state.routeState
-                    + " maneuver_count=" + state.maneuverCount
-                    + " visible_in_app=" + state.visibleInApp
-                    + " source_supports_rg=" + state.sourceSupportsRg);
-                /* ctx 80 (black backing + maneuver plane) and the Maps /map URL follow the BAP
-                 * start itself: that is the edge on which the Kombi animates its KDK slot in, so
-                 * waiting for FRAME_READY only left the slot empty next to Maps' own turn card
-                 * (seen 2026-09-21).  presentationConfirmed still tracks renderer/BAP readiness
-                 * for the text hold and position scroll, but no longer gates the context. */
-                presentationConfirmed = false;
-                rgActive = bap != null && bap.onStart();
-                if (!textOnly) com.luka.carplay.core.ScreenModule.setNavActive(rgActive);
-                if (!rgActive) {
-                    if (!bapStartPendingLogged) {
-                        Log.w(TAG, "RG activation pending: BAP start did not complete; keeping ctx 74");
-                        bapStartPendingLogged = true;
-                    }
-                    requestPresentationCheck("bap-start-pending");
-                } else {
-                    bapStartPendingLogged = false;
-                }
-            } else if (!wantActive && rgActive) {
-                Log.i(TAG, "RG deactivate: route_state=" + state.routeState
-                    + " maneuver_count=" + state.maneuverCount
-                    + " visible_in_app=" + state.visibleInApp
-                    + " source_supports_rg=" + state.sourceSupportsRg);
-                /* With C hook debounce, transient route_state=0 never reaches
-                 * Java — any deactivation here is genuine (source_supports_rg=0,
-                 * visibleInApp=0, or real route end).  End route; preserve pixels until VC withdraws KDK visibility. */
-                if (bap != null) { bap.onStop(); bap.onRouteEnd(); }
-                rgActive = false;
-                presentationConfirmed = false;
-                /* RGI off -> hide the CarPlay cluster layers (stock ctx 74). */
-                com.luka.carplay.core.ScreenModule.setNavActive(false);
-            }
-        }
-
-        if (!rgActive) {
-            state.clearDirty();
-            return;
-        }
-
-        /* Send only while RG is active to avoid fighting native BAP when inactive */
-        if (bap != null) {
-            // Text sent before context 80 was visible must still receive its
-            // complete first hold when a live delta confirms the presentation.
-            if (!presentationConfirmed || !bap.isPresentationReady()) bap.suspendPositionScroll();
-            boolean updatePublished = bap.update(state);
-            boolean rendererAndBapReady = bap.isPresentationReady();
-            /* First entry to ctx 80 requires THIS cached/current RGI update to have completed.
-             * After that, an unrelated recoverable BAP delta error must not flicker the context;
-             * renderer link loss still drops readiness immediately on the next update. */
-            boolean confirmed = rendererAndBapReady && (presentationConfirmed || updatePublished);
-            if (confirmed != presentationConfirmed) {
-                presentationConfirmed = confirmed;
-                if (confirmed && !textOnly) com.luka.carplay.core.ScreenModule.onRendererFrameReady();
-                if (confirmed && textOnly) {
-                    Log.i(TAG, "Lower-bar text CONFIRMED: FctID 19 route text published");
-                } else if (confirmed) {
-                    Log.i(TAG, "RG presentation CONFIRMED: BAP snapshot published + popup frame ready");
-                } else {
-                    Log.w(TAG, "RG presentation lost: keeping route state and ctx 80");
-                }
-            }
-            if (updatePublished) state.clearDirty();
-            if (bap.takePositionScrollChange() || !confirmed) wakePositionScroll();
-            if (!confirmed || !updatePublished) requestPresentationCheck("presentation-update-pending");
-        }
-    }
 
     private void requestPresentationCheck(String reason) {
         synchronized (presentationLock) {
@@ -873,526 +854,490 @@ public class RouteGuidance implements CarplayBus.Listener {
         }
         return !confirmed || !published;
     }
+    /** V4.1 reconstructed parse behavior.
+     * Parameters: CarplayBus.Data. Returns: as declared; void methods update module state.
+     */
+private void parse(CarplayBus.Data var1) {
+      if (var1.has("route_generation")) {
+         long var2 = var1.num64("route_generation", -1L);
+         if (var2 >= 0L && var2 != this.state.routeGeneration) {
+            this.state.routeGeneration = var2;
+            this.state.clearAllManeuverSlots();
+            this.state.maneuverState = -1;
+            this.state.maneuverOrder = null;
+            this.state.maneuverCount = 0;
+            this.state.distManeuverM = -1;
+            this.state.distDestM = -1;
+            this.state.etaSeconds = -1;
+            this.state.etaRawSeconds = -1;
+            this.state.etaClock.reset();
+            this.state.timeRemainingSeconds = -1L;
+            this.state.timeRemainingSampleSeconds = -1L;
+            this.state.currentRoad = null;
+            this.state.destination = null;
+            this.state.laneGuidanceShowing = -1;
+            this.state.laneGuidanceIndex = -1;
+            this.state.laneGuidanceSlot = -1;
+            this.state.laneGuidanceTotal = -1;
+            this.state.markAllDirtyForReplay();
+         }
+      }
 
-    /* ============================================================
-     * Parsing
-     * ============================================================ */
+      boolean var6 = var1.has("route_state")
+         || var1.has("maneuver_state")
+         || var1.has("maneuver_count")
+         || var1.has("maneuver_list")
+         || var1.has("dist_dest_m")
+         || var1.has("dist_maneuver_m")
+         || var1.has("eta_seconds")
+         || var1.has("time_remaining_seconds")
+         || var1.has("current_road")
+         || var1.has("destination")
+         || var1.has("visible_in_app")
+         || var1.has("component_ids")
+         || var1.has("component_count")
+         || var1.has("source_supports_rg");
+      if (var6) {
+         this.hasRouteUpdate = true;
+      }
 
-    private void parse(CarplayBus.Data d) {
-        // Dirty means pending publication, not just changed in this frame.
-        // Keep failed HUD/renderer updates across subsequent distance-only deltas.
-        if (d.has("route_generation")) {
-            long generation = d.num64("route_generation", -1L);
-            if (generation >= 0L && generation != state.routeGeneration) {
-                // Native resets can be hidden by debounce and reuse every slot
-                // version. Reset content before applying this generation's fields,
-                // retaining route authority until the source updates it below.
-                state.routeGeneration = generation;
-                state.clearAllManeuverSlots();
-                state.maneuverState = -1;
-                state.maneuverOrder = null;
-                state.maneuverCount = 0;
-                state.distManeuverM = -1;
-                state.distDestM = -1;
-                state.etaSeconds = -1;
-                state.timeRemainingSeconds = -1;
-                state.timeRemainingSampleSeconds = -1L;
-                state.currentRoad = null;
-                state.destination = null;
-                state.laneGuidanceShowing = -1;
-                state.laneGuidanceIndex = -1;
-                state.laneGuidanceSlot = -1;
-                state.laneGuidanceTotal = -1;
-                state.markAllDirtyForReplay();
-            }
-        }
-        boolean isRouteUpdateDelta =
-            d.has("route_state") ||
-            d.has("maneuver_state") ||
-            d.has("maneuver_count") ||
-            d.has("maneuver_list") ||
-            d.has("dist_dest_m") ||
-            d.has("dist_maneuver_m") ||
-            d.has("eta_seconds") ||
-            d.has("time_remaining_seconds") ||
-            d.has("current_road") ||
-            d.has("destination") ||
-            d.has("visible_in_app") ||
-            d.has("component_ids") ||
-            d.has("component_count") ||
-            d.has("source_supports_rg");
-        if (isRouteUpdateDelta) {
-            hasRouteUpdate = true;
-        }
+      if (var1.has("disconnect_reason")) {
+         String var3 = var1.str("disconnect_reason");
+         if (!strEq(this.state.disconnectReason, var3)) {
+            this.state.disconnectReason = var3;
+            this.state.markDirty(16384);
+         }
+      } else if (this.state.disconnectReason != null && var1.size() > 0) {
+         this.state.disconnectReason = null;
+         this.state.markDirty(16384);
+      }
 
-        if (d.has("disconnect_reason")) {
-            String v = d.str("disconnect_reason");
-            if (!strEq(state.disconnectReason, v)) {
-                state.disconnectReason = v;
-                state.markDirty(State.DIRTY_DISCONNECT);
-            }
-        } else if (state.disconnectReason != null && d.size() > 0) {
-            /* One-shot field: clear on any subsequent non-empty update */
-            state.disconnectReason = null;
-            state.markDirty(State.DIRTY_DISCONNECT);
-        }
-        if (d.has("source_supports_rg")) {
-            int v = d.num("source_supports_rg", -1);
-            if (v != state.sourceSupportsRg) {
-                state.sourceSupportsRg = v;
-                state.markDirty(State.DIRTY_SOURCE_SUPPORTS_RG);
-                /*
-                 * MHI3 (dio_manager) uses the "source supports route guidance" signal to suppress
-                 * route guidance updates. For our VC/HUD bridge, treat support==0 as a hard clear
-                 * to prevent stale icons/distances from lingering.
-                 */
-                if (v == 0) {
-                    /* support=0 is the authoritative hard-clear edge even if an earlier transient
-                     * route_state=0 already changed routeState.  Never let that transient suppress
-                     * clearing cached slots/lane data. */
-                    if (state.routeState != ROUTE_STATE_NO_ROUTE_SET) {
-                        state.routeState = ROUTE_STATE_NO_ROUTE_SET;
-                        state.markDirty(State.DIRTY_ROUTE_STATE);
-                    }
-                    if (state.maneuverCount != 0) {
-                        state.maneuverCount = 0;
-                        state.markDirty(State.DIRTY_MANEUVER_COUNT);
-                    }
-                    state.maneuverOrder = null;
-                    state.markDirty(State.DIRTY_MANEUVER_LIST);
-                    state.clearAllManeuverSlots();
-                    state.laneGuidanceShowing = -1;
-                    state.laneGuidanceTotal = -1;
-                    state.laneGuidanceIndex = -1;
-                    state.laneGuidanceSlot = -1;
-                    state.markDirty(State.DIRTY_MANEUVER_ICON | State.DIRTY_MANEUVER_TEXT | State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-        }
-        if (d.has("route_state")) {
-            int v = d.num("route_state", -1);
-            /*
-             * route_state=0 handling.
-             *
-             * iOS sends transient route_state=0 during route setup and periodically
-             * during active navigation (~every 30s).  A full per-slot clear here
-             * causes permanent data loss because iOS doesn't resend 0x5202 for
-             * already-sent maneuver indices, and it causes visible flicker on the
-             * cluster (NO_SYMBOL + distance=-1 for ~1s each cycle).
-             *
-             * Only do a full per-slot clear when we have positive evidence of a
-             * genuine route end: sourceSupportsRg=0 or disconnect_reason set.
-             * Transient route_state=0 only resets count and order so BAPBridge
-             * can suppress maneuver output without losing cached data.
-             */
-            if (v == 0) {
-                if (state.routeState != 0) {
-                    state.routeState = 0;
-                    state.markDirty(State.DIRTY_ROUTE_STATE);
-                }
-                if (state.maneuverCount != 0) {
-                    state.maneuverCount = 0;
-                    state.markDirty(State.DIRTY_MANEUVER_COUNT);
-                }
-                state.maneuverOrder = null;
-                state.markDirty(State.DIRTY_MANEUVER_LIST);
-                state.laneGuidanceShowing = -1;
-                state.laneGuidanceTotal = -1;
-                state.laneGuidanceIndex = -1;
-                state.laneGuidanceSlot = -1;
-                state.markDirty(State.DIRTY_MANEUVER_ICON | State.DIRTY_MANEUVER_TEXT | State.DIRTY_LANE_GUIDANCE);
-                /* Per-slot data (mType, mTurnAngle, etc.) is NOT cleared here.
-                 * It is preserved so that when count>0 returns, BAPBridge can
-                 * immediately display the correct maneuver icons.
-                 * Full per-slot clear only happens on sourceSupportsRg=0 or
-                 * disconnect_reason (handled elsewhere). */
-            } else if (v > 0) {
-                if (v != state.routeState) {
-                    state.routeState = v;
-                    state.markDirty(State.DIRTY_ROUTE_STATE);
-                }
-            }
-        }
-        if (d.has("maneuver_state")) {
-            int v = d.num("maneuver_state", -1);
-            /* MHI3 EManeuverState: 0..3 are valid (CONTINUE/INITIAL/PREPARE/EXECUTE). */
-            if (v >= 0 && v <= 3 && v != state.maneuverState) {
-                state.maneuverState = v;
-                state.markDirty(State.DIRTY_MANEUVER_STATE);
-            }
-        }
-        if (d.has("maneuver_count")) {
-            int v = d.num("maneuver_count", 0);
-            if (v != state.maneuverCount) {
-                state.maneuverCount = v;
-                state.markDirty(State.DIRTY_MANEUVER_COUNT);
-                /*
-                 * Explicit clear: iOS (and injected test frames) can send maneuver_count=0 without
-                 * sending maneuver_list. Treat that as a real clear and drop cached order,
-                 * otherwise BAPBridge may keep re-sending stale maneuver icons.
-                 */
-                if (v == 0) {
-                    state.maneuverOrder = null;
-                    state.markDirty(State.DIRTY_MANEUVER_LIST);
-                    /*
-                     * Don't clear per-slot data (mType, mTurnAngle, etc.) here.
-                     *
-                     * The slot data was written by the C hook from real 0x5202 ManeuverUpdate
-                     * messages and corresponds to valid maneuver info.  Bus deltas only report
-                     * changes, so if we clear Java state, the bus won't re-send unchanged values,
-                     * and we lose the data permanently until a new 0x5202 arrives.
-                     *
-                     * maneuver_count=0 can be transient - iOS briefly clears the count before
-                     * re-populating (observed at route start).  By preserving slot data we avoid
-                     * the race where maneuver_list advances to slots whose data was cleared.
-                     *
-                     * Full per-slot clear happens only on:
-                     *   - source_supports_rg=0  (hard reset)
-                     *   - a new route_generation  (clearAllManeuverSlots)
-                     *   - a disconnect reason
-                     * route_state=0 only resets count and order (see its handler).
-                     */
-                }
-            }
-        }
-        if (d.has("maneuver_list")) {
-            /*
-             * MHI3 behaviour:
-             * - maneuver_list missing -> keep previous (null or last value)
-             * - maneuver_list present but empty -> treat as an explicit empty list
-             */
-            String raw = d.str("maneuver_list", null);
-            int[] v;
-            if (raw == null) {
-                v = null;
-            } else if (raw.length() == 0) {
-                v = new int[0];
-            } else {
-                v = d.intList("maneuver_list");
-            }
-            if (!intArrayEq(state.maneuverOrder, v)) {
-                state.maneuverOrder = v;
-                state.markDirty(State.DIRTY_MANEUVER_LIST);
-            }
-        }
-        if (d.has("visible_in_app")) {
-            int raw = d.num("visible_in_app", -1);
-            int v = (raw == 0 || raw == 1) ? raw : -1;
-            if (v != state.visibleInApp) {
-                state.visibleInApp = v;
-                state.markDirty(State.DIRTY_VISIBLE_IN_APP);
-            }
-        }
-        if (d.has("lane_guidance_showing")) {
-            int v = d.num("lane_guidance_showing", -1);
-            if (v != state.laneGuidanceShowing) {
-                state.laneGuidanceShowing = v;
-                state.markDirty(State.DIRTY_LANE_GUIDANCE);
-            }
-        }
-        if (d.has("lane_guidance_total")) {
-            int v = d.num("lane_guidance_total", -1);
-            if (v != state.laneGuidanceTotal) {
-                state.laneGuidanceTotal = v;
-                state.markDirty(State.DIRTY_LANE_GUIDANCE);
-            }
-        }
-        if (d.has("lane_guidance_index")) {
-            int v = d.num("lane_guidance_index", -1);
-            if (v != state.laneGuidanceIndex) {
-                state.laneGuidanceIndex = v;
-                state.markDirty(State.DIRTY_LANE_GUIDANCE);
-            }
-        }
-        if (d.has("lane_guidance_slot")) {
-            int v = d.num("lane_guidance_slot", -1);
-            if (v != state.laneGuidanceSlot) {
-                state.laneGuidanceSlot = v;
-                state.markDirty(State.DIRTY_LANE_GUIDANCE);
-            }
-        }
+      if (var1.has("source_supports_rg")) {
+         int var7 = var1.num("source_supports_rg", -1);
+         if (var7 != this.state.sourceSupportsRg) {
+            this.state.sourceSupportsRg = var7;
+            this.state.markDirty(1048576);
+            if (var7 == 0) {
+               if (this.state.routeState != 0) {
+                  this.state.routeState = 0;
+                  this.state.markDirty(1);
+               }
 
-        if (d.has("dist_dest_m")) {
-            int v = d.num("dist_dest_m", -1);
-            if (v != state.distDestM) {
-                state.distDestM = v;
-                state.markDirty(State.DIRTY_DIST_DEST);
-            }
-        }
-        if (d.has("dist_maneuver_m")) {
-            int v = d.num("dist_maneuver_m", -1);
-            if (v != state.distManeuverM) {
-                state.distManeuverM = v;
-                state.markDirty(State.DIRTY_DIST_MAN);
-            }
-        }
-        if (d.has("eta_seconds")) {
-            int v = d.num("eta_seconds", -1);
-            if (v != state.etaSeconds) {
-                state.etaSeconds = v;
-                state.markDirty(State.DIRTY_ETA);
-            }
-        }
-        if (d.has("time_remaining_seconds")) {
-            long v = d.num64("time_remaining_seconds", -1);
-            if (v != state.timeRemainingSeconds) {
-                state.timeRemainingSeconds = v;
-                state.timeRemainingSampleSeconds = v >= 0L ? BAPBridge.getUtcMillis() / 1000L : -1L;
-                state.markDirty(State.DIRTY_TIME_REMAINING);
-            }
-        }
-        if (d.has("current_road")) {
-            String v = d.str("current_road");
-            if (!strEq(state.currentRoad, v)) {
-                state.currentRoad = v;
-                state.markDirty(State.DIRTY_CURRENT_ROAD);
-            }
-        }
-        if (d.has("destination")) {
-            String v = d.str("destination");
-            if (!strEq(state.destination, v)) {
-                state.destination = v;
-                state.markDirty(State.DIRTY_DESTINATION);
-            }
-        }
+               if (this.state.maneuverCount != 0) {
+                  this.state.maneuverCount = 0;
+                  this.state.markDirty(4);
+               }
 
-        /* Parse lane-guidance cache lg0_, lg1_, ... */
-        for (int i = 0; i < MAX_MANEUVERS; i++) {
-            String p = "lg" + i + "_";
+               this.state.maneuverOrder = null;
+               this.state.markDirty(8);
+               this.state.clearAllManeuverSlots();
+               this.state.laneGuidanceShowing = -1;
+               this.state.laneGuidanceTotal = -1;
+               this.state.laneGuidanceIndex = -1;
+               this.state.laneGuidanceSlot = -1;
+               this.state.markDirty(2195456);
+            }
+         }
+      }
 
-            if (d.has(p + "index")) {
-                int v = d.num(p + "index", -1);
-                if (v != state.lgIndex[i]) {
-                    state.lgIndex[i] = v;
-                    state.lgLaneCount[i] = -1;
-                    state.lgLaneComplete[i] = -1;
-                    state.lgLanePositions[i] = null;
-                    state.lgLaneDirections[i] = null;
-                    state.lgLaneStatus[i] = null;
-                    state.lgLaneAngles[i] = null;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "lane_count")) {
-                int v = d.num(p + "lane_count", -1);
-                if (v != state.lgLaneCount[i]) {
-                    state.lgLaneCount[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "lane_complete")) {
-                int v=d.num(p+"lane_complete",-1);
-                if(v!=state.lgLaneComplete[i]) {
-                    state.lgLaneComplete[i]=v;state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "lane_positions")) {
-                int[] v = d.intList(p + "lane_positions");
-                if (!intArrayEq(state.lgLanePositions[i], v)) {
-                    state.lgLanePositions[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "lane_directions")) {
-                int[] v = d.intList(p + "lane_directions");
-                if (!intArrayEq(state.lgLaneDirections[i], v)) {
-                    state.lgLaneDirections[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "lane_status")) {
-                int[] v = d.intList(p + "lane_status");
-                if (!intArrayEq(state.lgLaneStatus[i], v)) {
-                    state.lgLaneStatus[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "lane_angles")) {
-                int[][] v = parseLaneAnglesMatrix(d.str(p + "lane_angles", null));
-                if (!intMatrixEq(state.lgLaneAngles[i], v)) {
-                    state.lgLaneAngles[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-        }
-
-        /* Parse maneuvers m0_, m1_, ... */
-        for (int i = 0; i < MAX_MANEUVERS; i++) {
-            String p = "m" + i + "_";
-
-            /* MHI3 gating: discard ALL per-index maneuver data for this slot when we have no route
-             * update yet, or the maneuver list is explicitly empty (canProcessManeuverIndex is
-             * index-independent — it's a global "accept maneuver data right now?" check).
-             * Gate on the predicate ALONE: the old key-list form omitted z_level/exit_info/
-             * exit_angle/lane_count/lane_positions/lane_directions/lane_status/linked_lane_guidance_*,
-             * so a delta carrying only those keys bypassed the gate and polluted a rejected slot
-             * (audit #7).  Predicate-only is also future-proof — new keys are gated automatically. */
-            if (!canProcessManeuverIndex(i)) {
-                continue;
+      if (var1.has("route_state")) {
+         int var8 = var1.num("route_state", -1);
+         if (var8 == 0) {
+            if (this.state.routeState != 0) {
+               this.state.routeState = 0;
+               this.state.markDirty(1);
             }
 
-            if (d.has(p + "ver")) {
-                int v = d.num(p + "ver", -1);
-                if (v >= 0 && v != state.mVer[i]) {
-                    state.clearManeuverSlot(i);
-                    state.mVer[i] = v;
-                    state.markManeuverDirty(i, State.MAN_DIR_ICON | State.MAN_DIR_TEXT);
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
+            if (this.state.maneuverCount != 0) {
+               this.state.maneuverCount = 0;
+               this.state.markDirty(4);
             }
 
-            if (d.has(p + "type")) {
-                int v = d.num(p + "type", -1);
-                if (v != state.mType[i]) {
-                    state.mType[i] = v;
-                    state.markManeuverDirty(i, State.MAN_DIR_ICON);
-                }
-            }
-            if (d.has(p + "turn_angle")) {
-                int v = d.num(p + "turn_angle", 1000);
-                if (v != state.mTurnAngle[i] || v != state.mExitAngle[i]
-                        || !state.mTurnAnglePresent[i]) {
-                    state.mTurnAngle[i] = v;
-                    state.mTurnAnglePresent[i] = true;
-                    /*
-                     * Our C hook currently publishes the iAP2 "exit angle" field under the
-                     * legacy key name "turn_angle". Keep an explicit copy so side-streets
-                     * mapping can use MHI3-like naming.
-                     */
-                    state.mExitAngle[i] = v;
-                    state.markManeuverDirty(i, State.MAN_DIR_ICON);
-                }
-            }
-            if (d.has(p + "z_level")) {
-                int v = d.num(p + "z_level", -1);
-                if (v != state.mZLevel[i]) {
-                    state.mZLevel[i] = v;
-                    state.markManeuverDirty(i, State.MAN_DIR_ICON);
-                }
-            }
-            if (d.has(p + "zlevel")) {
-                int v = d.num(p + "zlevel", -1);
-                if (v != state.mZLevel[i]) {
-                    state.mZLevel[i] = v;
-                    state.markManeuverDirty(i, State.MAN_DIR_ICON);
-                }
-            }
-            if (d.has(p + "junction_type")) {
-                int v = d.num(p + "junction_type", -1);
-                if (v != state.mJunctionType[i]) {
-                    state.mJunctionType[i] = v;
-                    state.markManeuverDirty(i, State.MAN_DIR_ICON);
-                }
-            }
-            if (d.has(p + "driving_side")) {
-                int v = d.num(p + "driving_side", -1);
-                if (v != state.mDrivingSide[i]) {
-                    state.mDrivingSide[i] = v;
-                    state.markManeuverDirty(i, State.MAN_DIR_ICON);
-                }
-            }
-            if (d.has(p + "distance")) {
-                int v = d.num(p + "distance", -1);
-                if (v != state.mDistance[i]) {
-                    state.mDistance[i] = v;
-                    /*
-                     * MHI3 computes bargraph in the maneuver-update path (tbt_renderer updateCurrentManeuver)
-                     * using distanceBetweenManeuver. Trigger a distance+bargraph refresh when this changes.
-                     */
-                    state.markDirty(State.DIRTY_DIST_MAN);
-                }
-            }
-            if (d.has(p + "name")) {
-                String v = d.str(p + "name");
-                if (!strEq(state.mName[i], v)) {
-                    state.mName[i] = v;
-                    state.markManeuverDirty(i, State.MAN_DIR_TEXT);
-                }
-            }
-            if (d.has(p + "after_road")) {
-                String v = d.str(p + "after_road");
-                if (!strEq(state.mAfterRoad[i], v)) {
-                    state.mAfterRoad[i] = v;
-                    state.markManeuverDirty(i, State.MAN_DIR_TEXT);
-                }
-            }
-            if (d.has(p + "exit_info")) {
-                String v = d.str(p + "exit_info");
-                if (!strEq(state.mExitInfo[i], v)) {
-                    state.mExitInfo[i] = v;
-                    state.markManeuverDirty(i, State.MAN_DIR_TEXT);
-                }
-            }
-            if (d.has(p + "junction_angles")) {
-                int[] newAngles = d.intList(p + "junction_angles");
-                if (!intArrayEq(state.mJunctionAngles[i], newAngles)) {
-                    state.mJunctionAngles[i] = newAngles;
-                    /* Side streets influence the maneuver rendering. */
-                    state.markManeuverDirty(i, State.MAN_DIR_ICON);
-                }
-            }
-            if (d.has(p + "exit_angle")) {
-                int v = d.num(p + "exit_angle", 1000);
-                if (v != state.mExitAngle[i] || v != state.mTurnAngle[i]
-                        || !state.mTurnAnglePresent[i]) {
-                    state.mExitAngle[i] = v;
-                    state.mTurnAngle[i] = v;
-                    state.mTurnAnglePresent[i] = true;
-                    state.markManeuverDirty(i, State.MAN_DIR_ICON);
-                }
-            }
-            if (d.has(p + "lane_count")) {
-                int v = d.num(p + "lane_count", -1);
-                if (v != state.mLaneCount[i]) {
-                    state.mLaneCount[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "linked_lane_guidance_index")) {
-                int v = d.num(p + "linked_lane_guidance_index", -1);
-                if (v != state.mLinkedLaneGuidanceIndex[i]) {
-                    state.mLinkedLaneGuidanceIndex[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "linked_lane_guidance_slot")) {
-                int v = d.num(p + "linked_lane_guidance_slot", -1);
-                if (v != state.mLinkedLaneGuidanceSlot[i]) {
-                    state.mLinkedLaneGuidanceSlot[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "lane_positions")) {
-                int[] v = d.intList(p + "lane_positions");
-                if (!intArrayEq(state.mLanePositions[i], v)) {
-                    state.mLanePositions[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "lane_directions")) {
-                int[] v = d.intList(p + "lane_directions");
-                if (!intArrayEq(state.mLaneDirections[i], v)) {
-                    state.mLaneDirections[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "lane_status")) {
-                int[] v = d.intList(p + "lane_status");
-                if (!intArrayEq(state.mLaneStatus[i], v)) {
-                    state.mLaneStatus[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-            if (d.has(p + "lane_angles")) {
-                int[][] v = parseLaneAnglesMatrix(d.str(p + "lane_angles", null));
-                if (!intMatrixEq(state.mLaneAngles[i], v)) {
-                    state.mLaneAngles[i] = v;
-                    state.markDirty(State.DIRTY_LANE_GUIDANCE);
-                }
-            }
-        }
+            this.state.maneuverOrder = null;
+            this.state.markDirty(8);
+            this.state.laneGuidanceShowing = -1;
+            this.state.laneGuidanceTotal = -1;
+            this.state.laneGuidanceIndex = -1;
+            this.state.laneGuidanceSlot = -1;
+            this.state.markDirty(2195456);
+         } else if (var8 > 0 && var8 != this.state.routeState) {
+            this.state.routeState = var8;
+            this.state.markDirty(1);
+         }
+      }
 
-    }
+      if (var1.has("maneuver_state")) {
+         int var9 = var1.num("maneuver_state", -1);
+         if (var9 >= 0 && var9 <= 3 && var9 != this.state.maneuverState) {
+            this.state.maneuverState = var9;
+            this.state.markDirty(2);
+         }
+      }
+
+      if (var1.has("maneuver_count")) {
+         int var10 = var1.num("maneuver_count", 0);
+         if (var10 != this.state.maneuverCount) {
+            this.state.maneuverCount = var10;
+            this.state.markDirty(4);
+            if (var10 == 0) {
+               this.state.maneuverOrder = null;
+               this.state.markDirty(8);
+            }
+         }
+      }
+
+      if (var1.has("maneuver_list")) {
+         String var11 = var1.str("maneuver_list", null);
+         int[] var4;
+         if (var11 == null) {
+            var4 = null;
+         } else if (var11.length() == 0) {
+            var4 = new int[0];
+         } else {
+            var4 = var1.intList("maneuver_list");
+         }
+
+         if (!intArrayEq(this.state.maneuverOrder, var4)) {
+            this.state.maneuverOrder = var4;
+            this.state.markDirty(8);
+         }
+      }
+
+      if (var1.has("visible_in_app")) {
+         int var12 = var1.num("visible_in_app", -1);
+         int var25 = var12 != 0 && var12 != 1 ? -1 : var12;
+         if (var25 != this.state.visibleInApp) {
+            this.state.visibleInApp = var25;
+            this.state.markDirty(131072);
+         }
+      }
+
+      if (var1.has("lane_guidance_showing")) {
+         int var13 = var1.num("lane_guidance_showing", -1);
+         if (var13 != this.state.laneGuidanceShowing) {
+            this.state.laneGuidanceShowing = var13;
+            this.state.markDirty(2097152);
+         }
+      }
+
+      if (var1.has("lane_guidance_total")) {
+         int var14 = var1.num("lane_guidance_total", -1);
+         if (var14 != this.state.laneGuidanceTotal) {
+            this.state.laneGuidanceTotal = var14;
+            this.state.markDirty(2097152);
+         }
+      }
+
+      if (var1.has("lane_guidance_index")) {
+         int var15 = var1.num("lane_guidance_index", -1);
+         if (var15 != this.state.laneGuidanceIndex) {
+            this.state.laneGuidanceIndex = var15;
+            this.state.markDirty(2097152);
+         }
+      }
+
+      if (var1.has("lane_guidance_slot")) {
+         int var16 = var1.num("lane_guidance_slot", -1);
+         if (var16 != this.state.laneGuidanceSlot) {
+            this.state.laneGuidanceSlot = var16;
+            this.state.markDirty(2097152);
+         }
+      }
+
+      if (var1.has("dist_dest_m")) {
+         int var17 = var1.num("dist_dest_m", -1);
+         if (var17 != this.state.distDestM) {
+            this.state.distDestM = var17;
+            this.state.markDirty(16);
+         }
+      }
+
+      if (var1.has("dist_maneuver_m")) {
+         int var18 = var1.num("dist_maneuver_m", -1);
+         if (var18 != this.state.distManeuverM) {
+            this.state.distManeuverM = var18;
+            this.state.markDirty(128);
+         }
+      }
+
+      if (var1.has("source_name")) {
+         String var19 = var1.str("source_name");
+         if (!strEq(this.state.sourceName, var19)) {
+            this.state.sourceName = var19;
+            Log.w("RouteGuidance", "RG source name=" + var19);
+         }
+      }
+
+      if (var1.has("eta_seconds")) {
+         this.state.etaRawSeconds = var1.num("eta_seconds", -1);
+      }
+
+      if (var1.has("time_remaining_seconds")) {
+         long var20 = var1.num64("time_remaining_seconds", -1L);
+         if (var20 != this.state.timeRemainingSeconds) {
+            this.state.timeRemainingSeconds = var20;
+            this.state.timeRemainingSampleSeconds = var20 >= 0L ? BAPBridge.getUtcMillis() / 1000L : -1L;
+            this.state.markDirty(2048);
+         }
+      }
+
+      if (var1.has("eta_seconds") || var1.has("time_remaining_seconds")) {
+         this.resolveEta();
+      }
+
+      if (var1.has("current_road")) {
+         String var21 = var1.str("current_road");
+         if (!strEq(this.state.currentRoad, var21)) {
+            this.state.currentRoad = var21;
+            this.state.markDirty(4096);
+         }
+      }
+
+      if (var1.has("destination")) {
+         String var22 = var1.str("destination");
+         if (!strEq(this.state.destination, var22)) {
+            this.state.destination = var22;
+            this.state.markDirty(8192);
+         }
+      }
+
+      for (int var23 = 0; var23 < 32; var23++) {
+         String var26 = "lg" + var23 + "_";
+         if (var1.has(var26 + "index")) {
+            int var5 = var1.num(var26 + "index", -1);
+            if (var5 != this.state.lgIndex[var23]) {
+               this.state.lgIndex[var23] = var5;
+               this.state.lgLaneCount[var23] = -1;
+               this.state.lgLaneComplete[var23] = -1;
+               this.state.lgLanePositions[var23] = null;
+               this.state.lgLaneDirections[var23] = null;
+               this.state.lgLaneStatus[var23] = null;
+               this.state.lgLaneAngles[var23] = (int[][])null;
+               this.state.markDirty(2097152);
+            }
+         }
+
+         if (var1.has(var26 + "lane_count")) {
+            int var28 = var1.num(var26 + "lane_count", -1);
+            if (var28 != this.state.lgLaneCount[var23]) {
+               this.state.lgLaneCount[var23] = var28;
+               this.state.markDirty(2097152);
+            }
+         }
+
+         if (var1.has(var26 + "lane_complete")) {
+            int var29 = var1.num(var26 + "lane_complete", -1);
+            if (var29 != this.state.lgLaneComplete[var23]) {
+               this.state.lgLaneComplete[var23] = var29;
+               this.state.markDirty(2097152);
+            }
+         }
+
+         if (var1.has(var26 + "lane_positions")) {
+            int[] var30 = var1.intList(var26 + "lane_positions");
+            if (!intArrayEq(this.state.lgLanePositions[var23], var30)) {
+               this.state.lgLanePositions[var23] = var30;
+               this.state.markDirty(2097152);
+            }
+         }
+
+         if (var1.has(var26 + "lane_directions")) {
+            int[] var31 = var1.intList(var26 + "lane_directions");
+            if (!intArrayEq(this.state.lgLaneDirections[var23], var31)) {
+               this.state.lgLaneDirections[var23] = var31;
+               this.state.markDirty(2097152);
+            }
+         }
+
+         if (var1.has(var26 + "lane_status")) {
+            int[] var32 = var1.intList(var26 + "lane_status");
+            if (!intArrayEq(this.state.lgLaneStatus[var23], var32)) {
+               this.state.lgLaneStatus[var23] = var32;
+               this.state.markDirty(2097152);
+            }
+         }
+
+         if (var1.has(var26 + "lane_angles")) {
+            int[][] var33 = parseLaneAnglesMatrix(var1.str(var26 + "lane_angles", null));
+            if (!intMatrixEq(this.state.lgLaneAngles[var23], var33)) {
+               this.state.lgLaneAngles[var23] = var33;
+               this.state.markDirty(2097152);
+            }
+         }
+      }
+
+      for (int var24 = 0; var24 < 32; var24++) {
+         String var27 = "m" + var24 + "_";
+         if (this.canProcessManeuverIndex(var24)) {
+            if (var1.has(var27 + "ver")) {
+               int var34 = var1.num(var27 + "ver", -1);
+               if (var34 >= 0 && var34 != this.state.mVer[var24]) {
+                  this.state.clearManeuverSlot(var24);
+                  this.state.mVer[var24] = var34;
+                  this.state.markManeuverDirty(var24, 3);
+                  this.state.markDirty(2097152);
+               }
+            }
+
+            if (var1.has(var27 + "type")) {
+               int var35 = var1.num(var27 + "type", -1);
+               if (var35 != this.state.mType[var24]) {
+                  this.state.mType[var24] = var35;
+                  this.state.markManeuverDirty(var24, 1);
+               }
+            }
+
+            if (var1.has(var27 + "turn_angle")) {
+               int var36 = var1.num(var27 + "turn_angle", 1000);
+               if (var36 != this.state.mTurnAngle[var24] || var36 != this.state.mExitAngle[var24] || !this.state.mTurnAnglePresent[var24]) {
+                  this.state.mTurnAngle[var24] = var36;
+                  this.state.mTurnAnglePresent[var24] = true;
+                  this.state.mExitAngle[var24] = var36;
+                  this.state.markManeuverDirty(var24, 1);
+               }
+            }
+
+            if (var1.has(var27 + "z_level")) {
+               int var37 = var1.num(var27 + "z_level", -1);
+               if (var37 != this.state.mZLevel[var24]) {
+                  this.state.mZLevel[var24] = var37;
+                  this.state.markManeuverDirty(var24, 1);
+               }
+            }
+
+            if (var1.has(var27 + "zlevel")) {
+               int var38 = var1.num(var27 + "zlevel", -1);
+               if (var38 != this.state.mZLevel[var24]) {
+                  this.state.mZLevel[var24] = var38;
+                  this.state.markManeuverDirty(var24, 1);
+               }
+            }
+
+            if (var1.has(var27 + "junction_type")) {
+               int var39 = var1.num(var27 + "junction_type", -1);
+               if (var39 != this.state.mJunctionType[var24]) {
+                  this.state.mJunctionType[var24] = var39;
+                  this.state.markManeuverDirty(var24, 1);
+               }
+            }
+
+            if (var1.has(var27 + "driving_side")) {
+               int var40 = var1.num(var27 + "driving_side", -1);
+               if (var40 != this.state.mDrivingSide[var24]) {
+                  this.state.mDrivingSide[var24] = var40;
+                  this.state.markManeuverDirty(var24, 1);
+               }
+            }
+
+            if (var1.has(var27 + "distance")) {
+               int var41 = var1.num(var27 + "distance", -1);
+               if (var41 != this.state.mDistance[var24]) {
+                  this.state.mDistance[var24] = var41;
+                  this.state.markDirty(128);
+               }
+            }
+
+            if (var1.has(var27 + "name")) {
+               String var42 = var1.str(var27 + "name");
+               if (!strEq(this.state.mName[var24], var42)) {
+                  this.state.mName[var24] = var42;
+                  this.state.markManeuverDirty(var24, 2);
+               }
+            }
+
+            if (var1.has(var27 + "after_road")) {
+               String var43 = var1.str(var27 + "after_road");
+               if (!strEq(this.state.mAfterRoad[var24], var43)) {
+                  this.state.mAfterRoad[var24] = var43;
+                  this.state.markManeuverDirty(var24, 2);
+               }
+            }
+
+            if (var1.has(var27 + "exit_info")) {
+               String var44 = var1.str(var27 + "exit_info");
+               if (!strEq(this.state.mExitInfo[var24], var44)) {
+                  this.state.mExitInfo[var24] = var44;
+                  this.state.markManeuverDirty(var24, 2);
+               }
+            }
+
+            if (var1.has(var27 + "junction_angles")) {
+               int[] var45 = var1.intList(var27 + "junction_angles");
+               if (!intArrayEq(this.state.mJunctionAngles[var24], var45)) {
+                  this.state.mJunctionAngles[var24] = var45;
+                  this.state.markManeuverDirty(var24, 1);
+               }
+            }
+
+            if (var1.has(var27 + "exit_angle")) {
+               int var46 = var1.num(var27 + "exit_angle", 1000);
+               if (var46 != this.state.mExitAngle[var24] || var46 != this.state.mTurnAngle[var24] || !this.state.mTurnAnglePresent[var24]) {
+                  this.state.mExitAngle[var24] = var46;
+                  this.state.mTurnAngle[var24] = var46;
+                  this.state.mTurnAnglePresent[var24] = true;
+                  this.state.markManeuverDirty(var24, 1);
+               }
+            }
+
+            if (var1.has(var27 + "lane_count")) {
+               int var47 = var1.num(var27 + "lane_count", -1);
+               if (var47 != this.state.mLaneCount[var24]) {
+                  this.state.mLaneCount[var24] = var47;
+                  this.state.markDirty(2097152);
+               }
+            }
+
+            if (var1.has(var27 + "linked_lane_guidance_index")) {
+               int var48 = var1.num(var27 + "linked_lane_guidance_index", -1);
+               if (var48 != this.state.mLinkedLaneGuidanceIndex[var24]) {
+                  this.state.mLinkedLaneGuidanceIndex[var24] = var48;
+                  this.state.markDirty(2097152);
+               }
+            }
+
+            if (var1.has(var27 + "linked_lane_guidance_slot")) {
+               int var49 = var1.num(var27 + "linked_lane_guidance_slot", -1);
+               if (var49 != this.state.mLinkedLaneGuidanceSlot[var24]) {
+                  this.state.mLinkedLaneGuidanceSlot[var24] = var49;
+                  this.state.markDirty(2097152);
+               }
+            }
+
+            if (var1.has(var27 + "lane_positions")) {
+               int[] var50 = var1.intList(var27 + "lane_positions");
+               if (!intArrayEq(this.state.mLanePositions[var24], var50)) {
+                  this.state.mLanePositions[var24] = var50;
+                  this.state.markDirty(2097152);
+               }
+            }
+
+            if (var1.has(var27 + "lane_directions")) {
+               int[] var51 = var1.intList(var27 + "lane_directions");
+               if (!intArrayEq(this.state.mLaneDirections[var24], var51)) {
+                  this.state.mLaneDirections[var24] = var51;
+                  this.state.markDirty(2097152);
+               }
+            }
+
+            if (var1.has(var27 + "lane_status")) {
+               int[] var52 = var1.intList(var27 + "lane_status");
+               if (!intArrayEq(this.state.mLaneStatus[var24], var52)) {
+                  this.state.mLaneStatus[var24] = var52;
+                  this.state.markDirty(2097152);
+               }
+            }
+
+            if (var1.has(var27 + "lane_angles")) {
+               int[][] var53 = parseLaneAnglesMatrix(var1.str(var27 + "lane_angles", null));
+               if (!intMatrixEq(this.state.mLaneAngles[var24], var53)) {
+                  this.state.mLaneAngles[var24] = var53;
+                  this.state.markDirty(2097152);
+               }
+            }
+         }
+      }
+   }
+
 
     /**
      * Match dio_manager CRouteGuidanceUpdateProcessorImpl::isRouteGuidanceManeuverIndexGreater.
@@ -1489,4 +1434,40 @@ public class RouteGuidance implements CarplayBus.Listener {
         }
         return out;
     }
+
+
+    /** V4.1 reconstructed resolveEta behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private void resolveEta() {
+      long var1 = BAPBridge.getUtcMillis();
+      long var3 = var1 / 1000L;
+      long var5 = (BAPBridge.convertUtcToLocalMs(var1) - var1) / 1000L;
+      int var7 = this.state.etaClock.resolve(this.state.etaRawSeconds, this.state.timeRemainingSeconds, var3, var5);
+      if (this.state.etaClock.takeVerdictChanged()) {
+         Log.w(
+            "RouteGuidance",
+            "ETA_CLOCK verdict="
+               + EtaClock.name(this.state.etaClock.verdict())
+               + " source="
+               + this.state.sourceName
+               + " raw="
+               + this.state.etaRawSeconds
+               + " remaining="
+               + this.state.timeRemainingSeconds
+               + " now="
+               + var3
+               + " offset="
+               + var5
+               + " eta_utc="
+               + var7
+         );
+      }
+
+      if (var7 != this.state.etaSeconds) {
+         this.state.etaSeconds = var7;
+         this.state.markDirty(1024);
+      }
+   }
+
 }

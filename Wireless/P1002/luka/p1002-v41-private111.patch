@@ -1,0 +1,237 @@
+--- a/hook/framework/common.h
++++ b/hook/framework/common.h
+@@ -33,6 +33,10 @@
+  * preempt a same-named symbol in dio_manager or one of its libraries. */
+ #if defined(__GNUC__)
+ #define HOOK_EXPORT __attribute__((visibility("default")))
++
++#if HOOK_WIRELESS
++void *p1002_v41_alt111_symbol(const char *name);
++#endif
+ #else
+ #define HOOK_EXPORT
+ #endif
+--- a/hook/framework/airplay_seams.c
++++ b/hook/framework/airplay_seams.c
+@@ -18,6 +18,24 @@
+ #include "../touch_cursor/pinch.h"
+ #endif
+ #include "state_trace.h"
++
++#if HOOK_WIRELESS
++static pthread_once_t v41_alt111_once = PTHREAD_ONCE_INIT;
++static void *v41_alt111_hook;
++
++static void load_v41_alt111(void)
++{
++    v41_alt111_hook = dlopen("/mnt/app/root/hooks/libcarplay_altscreen_wireless.so", RTLD_NOW);
++}
++
++void *p1002_v41_alt111_symbol(const char *name)
++{
++    const char *mode = getenv("P1002_V41_ALT111");
++    if (!mode || strcmp(mode, "1") != 0) return NULL;
++    pthread_once(&v41_alt111_once, load_v41_alt111);
++    return v41_alt111_hook ? dlsym(v41_alt111_hook, name) : NULL;
++}
++#endif
+
+ DEFINE_LOG_MODULE(SEAM);
+
+@@ -191,7 +209,15 @@
+     }
+
+     beginMs = seam_now_ms();
+-    if (!setup.result) setup.result = real(session, request, respOut, a4);
++    if (!setup.result) {
++#if HOOK_WIRELESS
++        typedef int (*v41_setup_t)(void *, const void *, void **);
++        v41_setup_t v41 = (v41_setup_t)p1002_v41_alt111_symbol("AirPlayReceiverSessionSetup");
++        if (v41) setup.result = v41(session, request, respOut);
++        else
++#endif
++            setup.result = real(session, request, respOut, a4);
++    }
+     else if (respOut) *respOut = NULL;
+     realDoneMs = seam_now_ms();
+
+@@ -275,9 +301,15 @@
+  * it.  Firing DISCONNECT would clear RGD state that only a new iAP2 Identify
+  * restores, stranding RGI dead across an AirPlay restart.  The authoritative
+  * per-session reset stays on IAP2_MSG_IDENTIFY_START. */
+-typedef int (*fn_sess_teardown_t)(void *, void *, int, int);
+-
+-HOOK_EXPORT int AirPlayReceiverSessionTearDown(void *session, void *request, int reason, int a4)
++#if HOOK_WIRELESS
++extern __typeof__(AirPlayReceiverSessionSetup) p1002_wireless_session_setup
++    __attribute__((alias("AirPlayReceiverSessionSetup"), visibility("default")));
++#endif
++
++typedef void (*fn_sess_teardown_t)(void *, const void *, int, unsigned char *);
++
++HOOK_EXPORT void AirPlayReceiverSessionTearDown(void *session, void *request,
++                                                int reason, unsigned char *out_done)
+ {
+     static fn_sess_teardown_t real;
+     size_t i, n;
+@@ -300,15 +332,28 @@
+             def->airplay.on_teardown(session, full ? NULL : request, reason);
+     }
+
+-    if (!real) return reason;
+-    int result = real(session, request, reason, a4);
++    fn_sess_teardown_t teardown = real;
++#if HOOK_WIRELESS
++    fn_sess_teardown_t v41 = (fn_sess_teardown_t)p1002_v41_alt111_symbol(
++        "AirPlayReceiverSessionTearDown");
++    if (v41) teardown = v41;
++#endif
++    if (!teardown) {
++        if (out_done) *out_done = 0;
++        return;
++    }
++    teardown(session, request, reason, out_done);
+     for (i = 0; i < n; i++) {
+         const hook_module_def_t *def = hook_framework_module_at(i);
+         if (def && def->airplay.on_teardown_final)
+             def->airplay.on_teardown_final(session, full ? NULL : request, reason);
+     }
+-    return result;
+-}
++}
++
++#if HOOK_WIRELESS
++extern __typeof__(AirPlayReceiverSessionTearDown) p1002_wireless_session_teardown
++    __attribute__((alias("AirPlayReceiverSessionTearDown"), visibility("default")));
++#endif
+
+ /* ── AirPlayReceiverSessionControl ──────────────────────────────────────────
+  * Stock 210's _requestProcessCommand calls this exported entry through the PLT
+--- a/hook/audio/audio_hook.c
++++ b/hook/audio/audio_hook.c
+@@ -10113,6 +10113,10 @@
+  * Because the array it returns is mutable and unowned by anyone else yet, appending a third entry is
+  * enough — no copy, no reallocation of the caller's object. */
+ typedef void *(*fn_copyprop_t)(void *, int, const void *, const void *, int32_t *);
++#if HOOK_WIRELESS
++extern void *p1002_wireless_server_copy_property(void *, int, const void *, const void *, int32_t *)
++    __attribute__((alias("AirPlayReceiverServerPlatformCopyProperty"), visibility("default")));
++#endif
+
+ HOOK_EXPORT void *AirPlayReceiverServerPlatformCopyProperty(void *server, int sessionID, const void *property,
+                                                 const void *qualifier, int32_t *outErr)
+@@ -10126,7 +10130,13 @@
+     if (!real) real = (fn_copyprop_t)dlsym(RTLD_NEXT, "AirPlayReceiverServerPlatformCopyProperty");
+     if (!real) { LOG_ERROR(LOG_MODULE, "CopyProperty real==NULL"); if (outErr) *outErr = kNotHandledErr; return 0; }
+
+-    result = real(server, sessionID, property, qualifier, outErr);
++    fn_copyprop_t copy_property = real;
++#if HOOK_WIRELESS
++    fn_copyprop_t v41 = (fn_copyprop_t)p1002_v41_alt111_symbol(
++        "AirPlayReceiverServerPlatformCopyProperty");
++    if (v41) copy_property = v41;
++#endif
++    result = copy_property(server, sessionID, property, qualifier, outErr);
+     if (!result || !property || !spa_cf_resolve()) return result;
+
+     kAudioLatencies = cfa_str(0, "audioLatencies", SPA_CFENC_UTF8);
+--- a/hook/wireless/media.c
++++ b/hook/wireless/media.c
+@@ -150,7 +150,8 @@
+ int cp_media_alt_available(void)
+ {
+     if (!cp_media_available()) return 0;
+-    if (!cp_wireless_feature_enabled("CP_WIRELESS_ALT")) return 0;
++    if (!cp_wireless_feature_enabled("CP_WIRELESS_ALT") &&
++        !p1002_v41_alt111_symbol("AirPlayReceiverSessionSetup")) return 0;
+ #ifdef CARPLAY_WIRELESS_ALT_QEMU
+     if (!cp_wireless_feature_enabled("CP_WIRELESS_ALT_QEMU")) return 0;
+ #endif
+@@ -633,6 +634,7 @@
+     void *net;net_read_fn real;
+     uint8_t key[32],aad[128];uint64_t nonce;
+     size_t body;int encrypted;
++    unsigned type;
+     uint64_t win_start_ns, last_frame_ns;
+     uint64_t read_ns_sum, read_ns_max, aead_ns_sum, aead_ns_max, win_bytes;
+     uint32_t win_frames, gap_ms_max;
+@@ -717,8 +719,8 @@
+         unsigned long long r_max=(unsigned long long)(r->read_ns_max/1000u);
+         unsigned long long a_avg=(unsigned long long)(r->aead_ns_sum/r->win_frames/1000u);
+         unsigned long long a_max=(unsigned long long)(r->aead_ns_max/1000u);
+-        LOG_INFO(LOG_MODULE,"110 stats: fps=%u.%u kbps=%llu frames=%u bytes=%llu read_avg_us=%llu read_max_us=%llu aead_avg_us=%llu aead_max_us=%llu gap_max_ms=%u",
+-                 fps_x10/10u,fps_x10%10u,kbps,r->win_frames,(unsigned long long)r->win_bytes,
++        LOG_INFO(LOG_MODULE,"%u stats: fps=%u.%u kbps=%llu frames=%u bytes=%llu read_avg_us=%llu read_max_us=%llu aead_avg_us=%llu aead_max_us=%llu gap_max_ms=%u",
++                 r->type, fps_x10/10u,fps_x10%10u,kbps,r->win_frames,(unsigned long long)r->win_bytes,
+                  r_avg,r_max,a_avg,a_max,r->gap_ms_max);
+         r->win_start_ns=t1;
+         r->win_frames=0;r->win_bytes=0;
+@@ -755,7 +757,7 @@
+         pthread_mutex_unlock(&screen_readers_lock);
+         pthread_mutex_unlock(&media_lock);return kStateErr;
+     }
+-    r.net=net;r.real=(net_read_fn)cp210_ptr(net,NET_READ);
++    r.net=net;r.real=(net_read_fn)cp210_ptr(net,NET_READ);r.type=110;
+     memcpy(r.key,stream->read_key,32);r.nonce=stream->receive_nonce;
+     readers[i]=&r;cp210_set(net,NET_READ,(uint32_t)(uintptr_t)screen_read);
+     pthread_mutex_unlock(&screen_readers_lock);
+@@ -784,6 +786,47 @@
+     pthread_mutex_unlock(&media_lock);
+     erase(&r,sizeof(r));return result;
+ }
++
++#ifdef CARPLAY_WIRELESS_ALT
++HOOK_EXPORT int p1002_wireless_alt111_process_frames(void *receiver,
++    uint64_t connection_id, void *screen, void *net, int timeout)
++{
++    struct screen_reader reader = {0};
++    unsigned slot;
++    int result;
++
++    pthread_once(&libc_once, resolve_libc);
++    if (!libc.screen_process || !screen || !net ||
++        cp210_get(net, NET_MAGIC) != NET_MAGIC_VALUE ||
++        ((const uint8_t *)screen)[SCREEN_AES_VALID]) return kStateErr;
++    reader.net = net;
++    reader.real = (net_read_fn)cp210_ptr(net, NET_READ);
++    reader.type = 111;
++    if (!reader.real || reader.real == screen_read) return kStateErr;
++    result = cp_media_alt_claim(receiver, connection_id, reader.key);
++    if (result) return result;
++
++    pthread_mutex_lock(&screen_readers_lock);
++    for (slot = 0; slot < SESSIONS && readers[slot]; ++slot) {}
++    if (slot == SESSIONS) {
++        pthread_mutex_unlock(&screen_readers_lock);
++        erase(&reader, sizeof(reader));
++        return kNoResourcesErr;
++    }
++    readers[slot] = &reader;
++    cp210_set(net, NET_READ, (uint32_t)(uintptr_t)screen_read);
++    pthread_mutex_unlock(&screen_readers_lock);
++
++    LOG_INFO(LOG_MODULE, "111 paired reader installed");
++    result = libc.screen_process(screen, net, timeout);
++    pthread_mutex_lock(&screen_readers_lock);
++    cp210_set(net, NET_READ, (uint32_t)(uintptr_t)reader.real);
++    readers[slot] = NULL;
++    pthread_mutex_unlock(&screen_readers_lock);
++    erase(&reader, sizeof(reader));
++    return result;
++}
++#endif
+
+ /* Audio socket wrappers touch only descriptors owned by registered streams. */
+ static struct media_stream *audio_stream(int fd,void **context)
+--- a/hook/carplay_hook.exports.map
++++ b/hook/carplay_hook.exports.map
+@@ -1,5 +1,9 @@
+ {
+     global:
++        p1002_wireless_alt111_process_frames;
++        p1002_wireless_session_setup;
++        p1002_wireless_session_teardown;
++        p1002_wireless_server_copy_property;
+         mhi2q_wireless_iap2_receive;
+         mhi2q_wireless_iap2_outgoing;
+         mhi2q_wireless_iap2_nmea;

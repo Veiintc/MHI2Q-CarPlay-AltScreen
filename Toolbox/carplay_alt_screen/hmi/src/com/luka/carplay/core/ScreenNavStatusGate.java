@@ -5,6 +5,10 @@
  */
 package com.luka.carplay.core;
 
+import com.luka.carplay.framework.ElapsedClock;
+import com.luka.carplay.framework.StockCallMonitor;
+import java.lang.reflect.Method;
+
 import com.luka.carplay.framework.Log;
 import com.luka.carplay.routeguidance.GatedCombiService;
 
@@ -65,35 +69,53 @@ public final class ScreenNavStatusGate {
         lastInstallWarning = now;
         try { Log.w(TAG, message + (failure == null ? "" : ": " + failure)); } catch (Throwable ignored) { }
     }
+    /** V4.1 reconstructed installNow behavior.
+     * Parameters: int. Returns: as declared; void methods update module state.
+     */
+private static synchronized void installNow(int var0) {
+      if (installScheduled && var0 == installTicket) {
+         installScheduled = false;
+         StockCallMonitor.note("GATE_INSTALL run ticket=" + var0);
 
-    private static synchronized void installNow(int ticket) {
-        if (!installScheduled || ticket != installTicket) return;
-        installScheduled = false;
-        try {
-            Navigation navigation = Navigation.getInstance();
-            if (navigation == null) return;
-            ClusterService cs = navigation.getClusterService();
-            if (cs == null) return;
+         try {
+            Navigation var1 = Navigation.getInstance();
+            if (var1 == null) {
+               return;
+            }
 
-            CombiBAPServiceNavi current = cs.getCombiBAPListenerCombiService();
-            if (current == null) return;
+            ClusterService var2 = var1.getClusterService();
+            if (var2 == null) {
+               return;
+            }
 
-            if (cs != clusterService || gate == null || current != gate) {
-                GatedCombiService previous = gate;
-                if (current instanceof GatedCombiService) {
-                    gate = (GatedCombiService) current;
-                } else {
-                    gate = new GatedCombiService(current);
-                }
-                if (previous != null && previous != gate) previous.retire();
-                gate.setRouteGuidanceBlocked(desiredRouteBlocked);
-                gate.setCurrentPositionTextOnly(desiredCurrentPositionTextOnly);
-                gate.setCurrentPositionInfoBlocked(desiredCurrentPositionBlocked);
-                if (current != gate) cs.setCombiBAPListenerCombiService(gate);
-                clusterService = cs;
-                seedInstrumentState(cs);
-                seedNativeData(cs);
-                Log.i(TAG, "native route-guidance gate installed/reused");
+            CombiBAPServiceNavi var3 = var2.getCombiBAPListenerCombiService();
+            if (var3 == null) {
+               return;
+            }
+
+            if (var2 != clusterService || gate == null || var3 != gate) {
+               GatedCombiService var4 = gate;
+               if (var3 instanceof GatedCombiService) {
+                  gate = (GatedCombiService)var3;
+               } else {
+                  gate = new GatedCombiService(var3);
+               }
+
+               if (var4 != null && var4 != gate) {
+                  var4.retire();
+               }
+
+               gate.setRouteGuidanceBlocked(desiredRouteBlocked);
+               gate.setCurrentPositionTextOnly(desiredCurrentPositionTextOnly);
+               gate.setCurrentPositionInfoBlocked(desiredCurrentPositionBlocked);
+               if (var3 != gate) {
+                  var2.setCombiBAPListenerCombiService(gate);
+               }
+
+               clusterService = var2;
+               seedInstrumentState(var2);
+               seedNativeData(var2);
+               Log.i("StatusGate", "native route-guidance gate installed/reused");
             }
 
             gate.setRouteGuidanceBlocked(desiredRouteBlocked);
@@ -101,11 +123,13 @@ public final class ScreenNavStatusGate {
             gate.setCurrentPositionInfoBlocked(desiredCurrentPositionBlocked);
             appliedRouteBlocked = desiredRouteBlocked;
             appliedRevision = gate.hasPendingReplay() ? -1 : policyRevision;
-        } catch (Throwable t) {
+         } catch (Throwable var5) {
             appliedRevision = -1;
-            installWarning("navigation gate installation failed", t);
-        }
-    }
+            installWarning("navigation gate installation failed", var5);
+         }
+      }
+   }
+
 
     /** Installing after stock updateAll must not wait for another Fct44/54 delta.
      * Read both accepted values on NavigationJobs, without sending synthetic BAP
@@ -172,45 +196,54 @@ public final class ScreenNavStatusGate {
             catch (Throwable ignored) { }
         }
     }
-
-    /** Called synchronously by ClusterService#setCombiBAPService on NavigationJobs, before the
-     * stock CombiBAPListener setter performs updateAll().  Installing here closes the old race in
-     * which updateAll painted native INITIALIZING/status values before the asynchronous wrapper
-     * appeared, and avoids cross-thread writes to CombiBAPListener.combiservice. */
-    public static synchronized CombiBAPServiceNavi prepareCombiBAPService(
-            ClusterService cs, CombiBAPServiceNavi incoming) {
-        if (incoming == null) {
-            if (cs == clusterService && gate != null) {
-                try { gate.retire(); } catch (Throwable t) { }
-                clusterService = null;
-                gate = null;
-                appliedRouteBlocked = false;
-                GatedCombiService.publishMapVisibility(false);
+    /** V4.1 reconstructed prepareCombiBAPService behavior.
+     * Parameters: ClusterService,CombiBAPServiceNavi. Returns: as declared; void methods update module state.
+     */
+public static synchronized CombiBAPServiceNavi prepareCombiBAPService(ClusterService var0, CombiBAPServiceNavi var1) {
+      StockCallMonitor.note("GATE_PREPARE incoming=" + (var1 == null ? "null" : var1.getClass().getName()));
+      if (var1 == null) {
+         if (var0 == clusterService && gate != null) {
+            try {
+               gate.retire();
+            } catch (Throwable var4) {
             }
-            return null;
-        }
 
-        GatedCombiService next;
-        if (incoming instanceof GatedCombiService) {
-            next = (GatedCombiService) incoming;
-        } else {
-            next = new GatedCombiService(incoming);
-        }
-        if (gate != null && gate != next) {
-            try { gate.retire(); } catch (Throwable t) { }
-        }
-        clusterService = cs;
-        gate = next;
-        gate.setRouteGuidanceBlocked(desiredRouteBlocked);
-        gate.setCurrentPositionTextOnly(desiredCurrentPositionTextOnly);
-        gate.setCurrentPositionInfoBlocked(desiredCurrentPositionBlocked);
-        seedInstrumentState(cs);
-        appliedRouteBlocked = desiredRouteBlocked;
-        installScheduled = false;
-        ++installTicket;
-        Log.i(TAG, "native route-guidance gate installed on Navigation service edge");
-        return gate;
-    }
+            clusterService = null;
+            gate = null;
+            appliedRouteBlocked = false;
+            GatedCombiService.publishMapVisibility(false);
+         }
+
+         return null;
+      } else {
+         GatedCombiService var2;
+         if (var1 instanceof GatedCombiService) {
+            var2 = (GatedCombiService)var1;
+         } else {
+            var2 = new GatedCombiService(var1);
+         }
+
+         if (gate != null && gate != var2) {
+            try {
+               gate.retire();
+            } catch (Throwable var5) {
+            }
+         }
+
+         clusterService = var0;
+         gate = var2;
+         gate.setRouteGuidanceBlocked(desiredRouteBlocked);
+         gate.setCurrentPositionTextOnly(desiredCurrentPositionTextOnly);
+         gate.setCurrentPositionInfoBlocked(desiredCurrentPositionBlocked);
+         seedInstrumentState(var0);
+         appliedRouteBlocked = desiredRouteBlocked;
+         installScheduled = false;
+         installTicket++;
+         Log.i("StatusGate", "native route-guidance gate installed on Navigation service edge");
+         return gate;
+      }
+   }
+
 
     /** Single owner of the native CombiBAP wrapper for both the cluster module and RGI. */
     public static synchronized boolean setRouteGuidanceBlocked(boolean blocked) {

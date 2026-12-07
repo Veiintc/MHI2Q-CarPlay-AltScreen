@@ -417,6 +417,21 @@ static int try_install(void) {
     handle = dlopen(path, RTLD_NOW);
     if (!handle) { fclose(fp); return 0; }
 
+#ifdef ALTSCREEN_P1002_WIRELESS
+    /* Keep the wireless module on the outside of these shared call sites. */
+    for (i = 0; i < target_count; ++i) {
+        const char *seam = NULL;
+        if (!strcmp(targets[i].name, "AirPlayReceiverSessionSetup"))
+            seam = "p1002_wireless_session_setup";
+        else if (!strcmp(targets[i].name, "AirPlayReceiverSessionTearDown"))
+            seam = "p1002_wireless_session_teardown";
+        else if (!strcmp(targets[i].name, "AirPlayReceiverServerPlatformCopyProperty"))
+            seam = "p1002_wireless_server_copy_property";
+        if (!seam) continue;
+        targets[i].target = (uintptr_t)dlsym(RTLD_DEFAULT, seam);
+        if (!targets[i].target) goto structural_refuse;
+    }
+#endif
     if (!parse_elf(fp, &elf) || !resolve_base(&elf, handle)) goto structural_refuse;
     if (elf.rel && !collect_rel_range(&elf, handle, elf.rel, elf.relsz,
                                       targets, target_count, slots, &slot_count))

@@ -43,6 +43,10 @@
 #define CMD_LANES_BEGIN  0x0c
 #define CMD_LANES_LANE   0x0d
 #define CMD_LANES_COMMIT 0x0e
+#define CMD_RGI_FIELDS   0x10 /* BE u32 distances, u16 ETA, u32 seconds, context/valid/strip */
+#define CMD_RGI_TEXT     0x11 /* field(3/4), total u16, offset u16, size u8, UTF-8[40] */
+#define CMD_DAYNIGHT     0x12 /* 0 unknown, 1 day, 2 night */
+#define EVT_RGI_LAYOUT   0x84 /* kind, width/height, 4 placements, pack status */
 
 /* 48-byte command packet */
 typedef struct {

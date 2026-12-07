@@ -655,8 +655,10 @@ static void* coverart_worker_main(void* arg) {
  * worker frees it.  The worker is created lazily for the first complete
  * image.  Never fall back to inline decode: this function is called from the
  * stock NmeIAP2Link receive thread and blocking it can wedge the session. */
-static int enqueue_image_async(uint8_t* data, size_t len, uint32_t generation) {
+static int enqueue_image_async(uint8_t* data, size_t len, uint32_t generation, int *accepted) {
     int start_needed = 0;
+
+    if (accepted) *accepted = 0;
 
     if (!data) return 0;
 
@@ -680,6 +682,7 @@ static int enqueue_image_async(uint8_t* data, size_t len, uint32_t generation) {
     pending_data = data;
     pending_len = len;
     pending_generation = generation;
+    if (accepted) *accepted = 1;
     pthread_cond_signal(&worker_cond);
     pthread_mutex_unlock(&worker_mutex);
 
@@ -688,7 +691,7 @@ static int enqueue_image_async(uint8_t* data, size_t len, uint32_t generation) {
 
 /* Handle creation outside BOTH receive and queue locks. A concurrent image
  * may coalesce into the reserved queue, but cannot create a second worker. */
-static void start_coverart_worker(void) {
+static int start_coverart_worker(void) {
     pthread_t created;
     int rc = pthread_create(&created, NULL, coverart_worker_main, NULL);
     pthread_mutex_lock(&worker_mutex);
@@ -704,6 +707,7 @@ static void start_coverart_worker(void) {
     pthread_mutex_unlock(&worker_mutex);
     if (rc == 0) LOG_INFO(LOG_MODULE, "Lazy joinable cover-art worker started");
     else LOG_ERROR(LOG_MODULE, "Cover-art worker creation failed rc=%d; retry on next image", rc);
+    return rc == 0;
 }
 
 /* NmeTransport::Recv seam — the sole cover-art input.  Fed by the framework's
@@ -755,7 +759,7 @@ static void handle_recv_stream(const uint8_t* buf, size_t len) {
     }
 
     if (process_buf) {
-        start_needed = enqueue_image_async(process_buf, process_len, generation);
+        start_needed = enqueue_image_async(process_buf, process_len, generation, NULL);
     }
     /* Preserve completion order through enqueue: a delayed older callback
      * cannot replace the newer pending image from a concurrent Recv. */
@@ -807,6 +811,37 @@ static void coverart_reset_recv_stream(void) {
     pthread_mutex_unlock(&worker_mutex);
     pthread_mutex_unlock(&recv_mutex);
     coverart_callback_leave();
+}
+
+/* Route a real semantic file payload through the same bounded parser and
+ * asynchronous decoder. Parameters/returns: public header. Ownership crosses
+ * the queue only once; failure is reported to the semantic sequence ledger. */
+int coverart_receive_file(const uint8_t *bytes, size_t length) {
+    uint8_t *image = NULL;
+    size_t size = 0;
+    int result, start = 0, accepted = 1;
+    if (!coverart_callback_enter()) return 0;
+    pthread_mutex_lock(&recv_mutex);
+    result = coverart_stream_file(&g_recv_stream, bytes, length, &image, &size);
+    if (result == 2) {
+        bus_text_builder_t b;
+        uint8_t scratch[128];
+        ++recv_generation;
+        pthread_mutex_lock(&worker_mutex);
+        worker_generation = recv_generation;
+        free(pending_data); pending_data = NULL; pending_len = 0;
+        pthread_mutex_unlock(&worker_mutex);
+        bus_text_begin_with(&b, "coverart", scratch, sizeof(scratch));
+        bus_text_uint(&b, "crc", 0);
+        bus_text_str(&b, "path", "");
+        result = bus_send_text(EVT_COVERART, BUS_FLAG_STICKY, &b) == HOOK_OK ? 1 : 0;
+    } else if (image) {
+        start = enqueue_image_async(image, size, recv_generation, &accepted);
+    }
+    pthread_mutex_unlock(&recv_mutex);
+    if (start && !start_coverart_worker()) accepted = 0;
+    coverart_callback_leave();
+    return result == 1 && accepted ? 1 : result < 0 ? -1 : 0;
 }
 
 /* Resolve write() once from the lazy runtime init (used for PNG output). */

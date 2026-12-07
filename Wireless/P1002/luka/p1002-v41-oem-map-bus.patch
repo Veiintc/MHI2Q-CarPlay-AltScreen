@@ -1,0 +1,28 @@
+--- a/hook/framework/bus.c
++++ b/hook/framework/bus.c
+@@ -585,6 +585,25 @@
+         return send_sync_snapshot(fd, gen, true);
+     }
+
++#if HOOK_WIRELESS
++    /* V4.1 HMI sends its OEM map-ready notification on 0x0119. The LuKa
++     * HMI uses that ID for upmix; the startup wrapper selects the protocol. */
++    if (type == CMD_UPMIX && cp_dio_owner_is_wireless()) {
++        const char *mode = getenv("P1002_V41_ALT111");
++        if (mode && strcmp(mode, "1") == 0) {
++            typedef void (*map_ready_fn)(int);
++            if ((flags & BUS_FLAG_BINARY) && len == 1u && payload[0] == 1u) {
++                map_ready_fn ready = (map_ready_fn)p1002_v41_alt111_symbol(
++                    "altscreen_oem_map_ready");
++                if (ready) ready(1);
++                else LOG_WARN(LOG_MODULE, "V4.1 OEM map-ready callback unavailable");
++            }
++            free(payload);
++            return 0;
++        }
++    }
++#endif
++
+     /* Dispatch with the handler rwlock held ACROSS the callback so bus_off()
+      * can guarantee no in-flight dispatch (bus.h contract).  Handlers must be
+      * quick or hand off to another thread. */

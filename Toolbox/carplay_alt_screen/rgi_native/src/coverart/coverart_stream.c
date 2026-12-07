@@ -160,6 +160,38 @@ static void ordered_packet(coverart_stream_t *s, const uint8_t *p, size_t len,
     s->next_seq = (uint8_t)(p[5] + 1u);
 }
 
+/* Accept actual ordered file-session bytes with explicit success/failure.
+ * Parameters/returns: header. No synthetic transport headers enter reassembly. */
+int coverart_stream_file(coverart_stream_t *s,const uint8_t *p,size_t n,
+    uint8_t **image,size_t *image_len)
+{
+    coverart_file_t *f;unsigned op;size_t expected;
+    if(!s || !p || !image || !image_len)return -1;
+    *image=NULL;*image_len=0;
+    if(n<2 || n>8191)return -1;
+    f=&s->files[p[0]];op=p[1];
+    if(op==4) {
+        if(n<10 || n==11 || (n>=12 && read_be16(p+10)!=FILE_ARTWORK) ||
+            read_be64(p+2)>COVERART_STREAM_MAX_FILE) {file_clear(f);return -1;}
+        /* Typed size zero means remove artwork, not an image to decode. The
+         * caller handles display clearing explicitly instead of dropping it. */
+        if(n>=12 && !read_be64(p+2)) {file_clear(f);return 2;}
+        file_payload(s,0,p,n,image,image_len);return f->kind==1?1:0;
+    }
+    if(op==2 || op==5 || op==6) {
+        if(n!=2)return -1;
+        file_payload(s,0,p,n,image,image_len);return 1;
+    }
+    if((op!=0 && op!=0x40 && op!=0x80 && op!=0xc0) || f->kind!=1 ||
+        (!(op&0x80) && !f->started))return -1;
+    expected=(op&0x80)?0:f->len;
+    if(n-2>COVERART_STREAM_MAX_FILE-expected || (f->expected &&
+        (expected>f->expected || n-2>f->expected-expected))) {file_clear(f);return -1;}
+    if((op&0x40) && f->expected && expected+n-2!=f->expected) {file_clear(f);return -1;}
+    file_payload(s,0,p,n,image,image_len);
+    return op&0x40?(*image?1:0):(f->started?1:0);
+}
+
 static void link_packet(coverart_stream_t *s, const uint8_t *p, size_t len,
                         uint8_t **image, size_t *image_len)
 {

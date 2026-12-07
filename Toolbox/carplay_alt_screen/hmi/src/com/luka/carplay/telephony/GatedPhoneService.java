@@ -189,6 +189,12 @@ public class GatedPhoneService implements CombiBAPServicePhone {
 
     private synchronized boolean gatedWithCall() { return gated && liveCalls() > 0; }
 
+    public static boolean hasCarPlayCall() {
+        GatedPhoneService phone;
+        synchronized (GatedPhoneService.class) { phone = instance; }
+        return phone != null && phone.hasLiveCall();
+    }
+
     private synchronized boolean hasLiveCall() { return liveCalls() > 0; }
 
     private synchronized boolean handle(int action, String number) {

@@ -13,6 +13,9 @@
  */
 package com.luka.carplay.routeguidance;
 
+import com.luka.carplay.framework.ElapsedClock;
+import com.luka.carplay.framework.StockCallMonitor;
+
 import de.audi.atip.interapp.combi.bap.navi.CombiBAPServiceNavi;
 import de.audi.atip.interapp.combi.bap.audio.data.CombiBAPTMCInfoMessage;
 import de.audi.atip.interapp.combi.bap.navi.data.CombiBAPDestinationInfo;
@@ -88,65 +91,222 @@ public class GatedCombiService implements CombiBAPServiceNavi {
         for (int i=0; i<replayPending.length; i++) if (replayPending[i]) return true;
         return false;
     }
-    public synchronized void updateRGStatus(int a) {
-        latest[0] = new Object[]{new Integer(a)};
-        if (!blockRouteGuidance) { real.updateRGStatus(a); replayPending[0] = false; }
-    }
+    /** V4.1 reconstructed updateRGStatus behavior.
+     * Parameters: int. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateRGStatus(int var1) {
+      this.latest[0] = new Object[]{new Integer(var1)};
+      if (!this.blockRouteGuidance) {
+         StockCallMonitor.enter("updateRGStatus");
 
-    public synchronized void updateActiveRGType(int a) {
-        latest[1] = new Object[]{new Integer(a)};
-        if (!blockRouteGuidance) { real.updateActiveRGType(a); replayPending[1] = false; }
-    }
+         try {
+            this.real.updateRGStatus(var1);
+         } finally {
+            StockCallMonitor.exit("updateRGStatus");
+         }
 
-    public synchronized void updateDistanceToNextManeuver(int a, int b, boolean c, int d) {
-        latest[2] = new Object[]{new Integer(a), new Integer(b), (c ? Boolean.TRUE : Boolean.FALSE), new Integer(d)};
-        if (!blockRouteGuidance) { real.updateDistanceToNextManeuver(a,b,c,d); replayPending[2] = false; }
-    }
+         this.replayPending[0] = false;
+      }
+   }
 
-    public synchronized void updateCurrentPositionInfo(String s) {
-        latest[3] = new Object[]{s};
-        if (!blockCurrentPositionInfo) { real.updateCurrentPositionInfo(s); replayPending[3] = false; }
-    }
+    /** V4.1 reconstructed updateActiveRGType behavior.
+     * Parameters: int. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateActiveRGType(int var1) {
+      this.latest[1] = new Object[]{new Integer(var1)};
+      if (!this.blockRouteGuidance) {
+         StockCallMonitor.enter("updateActiveRGType");
 
-    public synchronized void updateManeuverDescriptor(CombiBAPNaviManeuverDescriptor[] a) {
-        latest[4] = new Object[]{a == null ? null : (CombiBAPNaviManeuverDescriptor[])a.clone()};
-        if (!blockRouteGuidance) { real.updateManeuverDescriptor(a); replayPending[4] = false; }
-    }
+         try {
+            this.real.updateActiveRGType(var1);
+         } finally {
+            StockCallMonitor.exit("updateActiveRGType");
+         }
 
-    public synchronized void updateLaneGuidance(boolean a, CombiBAPNaviLaneGuidanceData[] b) {
-        latest[5] = new Object[]{(a ? Boolean.TRUE : Boolean.FALSE), b == null ? null : (CombiBAPNaviLaneGuidanceData[])b.clone()};
-        if (!blockRouteGuidance) { real.updateLaneGuidance(a,b); replayPending[5] = false; }
-    }
+         this.replayPending[1] = false;
+      }
+   }
 
-    public synchronized void updateExitView(int a, int b) {
-        latest[6] = new Object[]{new Integer(a), new Integer(b)};
-        if (!blockRouteGuidance) { real.updateExitView(a,b); replayPending[6] = false; }
-    }
+    /** V4.1 reconstructed updateDistanceToNextManeuver behavior.
+     * Parameters: int,int,boolean,int. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateDistanceToNextManeuver(int var1, int var2, boolean var3, int var4) {
+      this.latest[2] = new Object[]{new Integer(var1), new Integer(var2), var3 ? Boolean.TRUE : Boolean.FALSE, new Integer(var4)};
+      if (!this.blockRouteGuidance) {
+         StockCallMonitor.enter("updateDistanceToNextManeuver");
 
-    public synchronized void updateManeuverState(int a) {
-        latest[7] = new Object[]{new Integer(a)};
-        if (!blockRouteGuidance) { real.updateManeuverState(a); replayPending[7] = false; }
-    }
+         try {
+            this.real.updateDistanceToNextManeuver(var1, var2, var3, var4);
+         } finally {
+            StockCallMonitor.exit("updateDistanceToNextManeuver");
+         }
 
-    public synchronized void updateTurnToInfo(String a, String b) {
-        latest[8] = new Object[]{a, b};
-        if (!blockCurrentPositionInfo) { real.updateTurnToInfo(a,b); replayPending[8] = false; }
-    }
+         this.replayPending[2] = false;
+      }
+   }
 
-    public synchronized void updateDistanceToDestination(int a, int b, boolean c) {
-        latest[9] = new Object[]{new Integer(a), new Integer(b), (c ? Boolean.TRUE : Boolean.FALSE)};
-        if (!fieldBlocked(9)) { real.updateDistanceToDestination(a,b,c); replayPending[9] = false; }
-    }
+    /** V4.1 reconstructed updateCurrentPositionInfo behavior.
+     * Parameters: String. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateCurrentPositionInfo(String var1) {
+      this.latest[3] = new Object[]{var1};
+      if (!this.blockCurrentPositionInfo) {
+         StockCallMonitor.enter("updateCurrentPositionInfo");
 
-    public synchronized void updateTimeToDestination(int a, int b, long c) {
-        latest[10] = new Object[]{new Integer(a), new Integer(b), new Long(c)};
-        if (!fieldBlocked(10)) { real.updateTimeToDestination(a,b,c); replayPending[10] = false; }
-    }
+         try {
+            this.real.updateCurrentPositionInfo(var1);
+         } finally {
+            StockCallMonitor.exit("updateCurrentPositionInfo");
+         }
 
-    public synchronized void updateDestinationInfo(CombiBAPDestinationInfo a) {
-        latest[11] = new Object[]{a};
-        if (!fieldBlocked(11)) { real.updateDestinationInfo(a); replayPending[11] = false; }
-    }
+         this.replayPending[3] = false;
+      }
+   }
+
+    /** V4.1 reconstructed updateManeuverDescriptor behavior.
+     * Parameters: CombiBAPNaviManeuverDescriptor[]. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateManeuverDescriptor(CombiBAPNaviManeuverDescriptor[] var1) {
+      this.latest[4] = new Object[]{var1 == null ? null : (CombiBAPNaviManeuverDescriptor[])var1.clone()};
+      if (!this.blockRouteGuidance) {
+         StockCallMonitor.enter("updateManeuverDescriptor");
+
+         try {
+            this.real.updateManeuverDescriptor(var1);
+         } finally {
+            StockCallMonitor.exit("updateManeuverDescriptor");
+         }
+
+         this.replayPending[4] = false;
+      }
+   }
+
+    /** V4.1 reconstructed updateLaneGuidance behavior.
+     * Parameters: boolean,CombiBAPNaviLaneGuidanceData[]. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateLaneGuidance(boolean var1, CombiBAPNaviLaneGuidanceData[] var2) {
+      this.latest[5] = new Object[]{var1 ? Boolean.TRUE : Boolean.FALSE, var2 == null ? null : (CombiBAPNaviLaneGuidanceData[])var2.clone()};
+      if (!this.blockRouteGuidance) {
+         StockCallMonitor.enter("updateLaneGuidance");
+
+         try {
+            this.real.updateLaneGuidance(var1, var2);
+         } finally {
+            StockCallMonitor.exit("updateLaneGuidance");
+         }
+
+         this.replayPending[5] = false;
+      }
+   }
+
+    /** V4.1 reconstructed updateExitView behavior.
+     * Parameters: int,int. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateExitView(int var1, int var2) {
+      this.latest[6] = new Object[]{new Integer(var1), new Integer(var2)};
+      if (!this.blockRouteGuidance) {
+         StockCallMonitor.enter("updateExitView");
+
+         try {
+            this.real.updateExitView(var1, var2);
+         } finally {
+            StockCallMonitor.exit("updateExitView");
+         }
+
+         this.replayPending[6] = false;
+      }
+   }
+
+    /** V4.1 reconstructed updateManeuverState behavior.
+     * Parameters: int. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateManeuverState(int var1) {
+      this.latest[7] = new Object[]{new Integer(var1)};
+      if (!this.blockRouteGuidance) {
+         StockCallMonitor.enter("updateManeuverState");
+
+         try {
+            this.real.updateManeuverState(var1);
+         } finally {
+            StockCallMonitor.exit("updateManeuverState");
+         }
+
+         this.replayPending[7] = false;
+      }
+   }
+
+    /** V4.1 reconstructed updateTurnToInfo behavior.
+     * Parameters: String,String. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateTurnToInfo(String var1, String var2) {
+      this.latest[8] = new Object[]{var1, var2};
+      if (!this.blockCurrentPositionInfo) {
+         StockCallMonitor.enter("updateTurnToInfo");
+
+         try {
+            this.real.updateTurnToInfo(var1, var2);
+         } finally {
+            StockCallMonitor.exit("updateTurnToInfo");
+         }
+
+         this.replayPending[8] = false;
+      }
+   }
+
+    /** V4.1 reconstructed updateDistanceToDestination behavior.
+     * Parameters: int,int,boolean. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateDistanceToDestination(int var1, int var2, boolean var3) {
+      this.latest[9] = new Object[]{new Integer(var1), new Integer(var2), var3 ? Boolean.TRUE : Boolean.FALSE};
+      if (!this.fieldBlocked(9)) {
+         StockCallMonitor.enter("updateDistanceToDestination");
+
+         try {
+            this.real.updateDistanceToDestination(var1, var2, var3);
+         } finally {
+            StockCallMonitor.exit("updateDistanceToDestination");
+         }
+
+         this.replayPending[9] = false;
+      }
+   }
+
+    /** V4.1 reconstructed updateTimeToDestination behavior.
+     * Parameters: int,int,long. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateTimeToDestination(int var1, int var2, long var3) {
+      this.latest[10] = new Object[]{new Integer(var1), new Integer(var2), new Long(var3)};
+      if (!this.fieldBlocked(10)) {
+         StockCallMonitor.enter("updateTimeToDestination");
+
+         try {
+            this.real.updateTimeToDestination(var1, var2, var3);
+         } finally {
+            StockCallMonitor.exit("updateTimeToDestination");
+         }
+
+         this.replayPending[10] = false;
+      }
+   }
+
+    /** V4.1 reconstructed updateDestinationInfo behavior.
+     * Parameters: CombiBAPDestinationInfo. Returns: as declared; void methods update module state.
+     */
+public synchronized void updateDestinationInfo(CombiBAPDestinationInfo var1) {
+      this.latest[11] = new Object[]{var1};
+      if (!this.fieldBlocked(11)) {
+         StockCallMonitor.enter("updateDestinationInfo");
+
+         try {
+            this.real.updateDestinationInfo(var1);
+         } finally {
+            StockCallMonitor.exit("updateDestinationInfo");
+         }
+
+         this.replayPending[11] = false;
+      }
+   }
+
 
     private long lastReplayWarning;
     private void replayWarning(Throwable t) {
@@ -155,36 +315,93 @@ public class GatedCombiService implements CombiBAPServiceNavi {
         lastReplayWarning = now;
         try { logDisplayFailure(t); } catch (Throwable ignored) { }
     }
+    /** V4.1 reconstructed replay behavior.
+     * Parameters: boolean. Returns: as declared; void methods update module state.
+     */
+private void replay(boolean var1) {
+      for (int var2 = 0; var2 < this.latest.length; var2++) {
+         if (this.replayPending[var2] && this.latest[var2] != null) {
+            boolean var3 = var2 == 3 || var2 >= 8;
+            if (var3 == var1 && !this.fieldBlocked(var2)) {
+               Object[] var4 = this.latest[var2];
+               StockCallMonitor.enter("replay#" + var2);
 
-    private void replay(boolean position) {
-        for (int i=0; i<latest.length; i++) {
-            if (!replayPending[i] || latest[i] == null) continue;
-            boolean isPosition = i==3 || i>=8;
-            if (isPosition != position || fieldBlocked(i)) continue;
-            Object[] v = latest[i];
-            try {
-                switch (i) {
-                case 0: real.updateRGStatus(((Integer)v[0]).intValue()); break;
-                case 1: real.updateActiveRGType(((Integer)v[0]).intValue()); break;
-                case 2: real.updateDistanceToNextManeuver(((Integer)v[0]).intValue(), ((Integer)v[1]).intValue(), ((Boolean)v[2]).booleanValue(), ((Integer)v[3]).intValue()); break;
-                case 3: real.updateCurrentPositionInfo((String)v[0]); break;
-                case 4: real.updateManeuverDescriptor((CombiBAPNaviManeuverDescriptor[])v[0]); break;
-                case 5: real.updateLaneGuidance(((Boolean)v[0]).booleanValue(), (CombiBAPNaviLaneGuidanceData[])v[1]); break;
-                case 6: real.updateExitView(((Integer)v[0]).intValue(), ((Integer)v[1]).intValue()); break;
-                case 7: real.updateManeuverState(((Integer)v[0]).intValue()); break;
-                case 8: real.updateTurnToInfo((String)v[0], (String)v[1]); break;
-                case 9: real.updateDistanceToDestination(((Integer)v[0]).intValue(), ((Integer)v[1]).intValue(), ((Boolean)v[2]).booleanValue()); break;
-                case 10: real.updateTimeToDestination(((Integer)v[0]).intValue(), ((Integer)v[1]).intValue(), ((Long)v[2]).longValue()); break;
-                case 11: real.updateDestinationInfo((CombiBAPDestinationInfo)v[0]); break;
-                }
-                replayPending[i] = false;
-            } catch (Throwable t) { replayWarning(t); }
-        }
-    }
+               try {
+                  switch (var2) {
+                     case 0:
+                        this.real.updateRGStatus(((Integer)var4[0]).intValue());
+                        break;
+                     case 1:
+                        this.real.updateActiveRGType(((Integer)var4[0]).intValue());
+                        break;
+                     case 2:
+                        this.real.updateDistanceToNextManeuver(((Integer)var4[0]).intValue(), ((Integer)var4[1]).intValue(), ((Boolean)var4[2]).booleanValue(), ((Integer)var4[3]).intValue());
+                        break;
+                     case 3:
+                        this.real.updateCurrentPositionInfo((String)var4[0]);
+                        break;
+                     case 4:
+                        this.real.updateManeuverDescriptor((CombiBAPNaviManeuverDescriptor[])var4[0]);
+                        break;
+                     case 5:
+                        this.real.updateLaneGuidance(((Boolean)var4[0]).booleanValue(), (CombiBAPNaviLaneGuidanceData[])var4[1]);
+                        break;
+                     case 6:
+                        this.real.updateExitView(((Integer)var4[0]).intValue(), ((Integer)var4[1]).intValue());
+                        break;
+                     case 7:
+                        this.real.updateManeuverState(((Integer)var4[0]).intValue());
+                        break;
+                     case 8:
+                        this.real.updateTurnToInfo((String)var4[0], (String)var4[1]);
+                        break;
+                     case 9:
+                        this.real.updateDistanceToDestination(((Integer)var4[0]).intValue(), ((Integer)var4[1]).intValue(), ((Boolean)var4[2]).booleanValue());
+                        break;
+                     case 10:
+                        this.real.updateTimeToDestination(((Integer)var4[0]).intValue(), ((Integer)var4[1]).intValue(), ((Long)var4[2]).longValue());
+                        break;
+                     case 11:
+                        this.real.updateDestinationInfo((CombiBAPDestinationInfo)var4[0]);
+                  }
 
-    /* All other methods: pure delegation */
-    public void showInitializingScreen() { real.showInitializingScreen(); }
-    public void hideInitializingScreen() { real.hideInitializingScreen(); }
+                  this.replayPending[var2] = false;
+               } catch (Throwable var10) {
+                  this.replayWarning(var10);
+               } finally {
+                  StockCallMonitor.exit("replay#" + var2);
+               }
+            }
+         }
+      }
+   }
+
+    /** V4.1 reconstructed showInitializingScreen behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+public void showInitializingScreen() {
+      StockCallMonitor.enter("showInitializingScreen");
+
+      try {
+         this.real.showInitializingScreen();
+      } finally {
+         StockCallMonitor.exit("showInitializingScreen");
+      }
+   }
+
+    /** V4.1 reconstructed hideInitializingScreen behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+public void hideInitializingScreen() {
+      StockCallMonitor.enter("hideInitializingScreen");
+
+      try {
+         this.real.hideInitializingScreen();
+      } finally {
+         StockCallMonitor.exit("hideInitializingScreen");
+      }
+   }
+
     public void updateCompassInfo(int a, int b) { real.updateCompassInfo(a, b); }
     public void updateTMCInfoMessages(CombiBAPTMCInfoMessage[] a) {
         real.updateTMCInfoMessages(a); }

@@ -12,7 +12,7 @@ export CC
 [ -x "$CC" ] || { echo "ERROR: QNX ARMv7 gcc driver not found: $CC" >&2; exit 1; }
 cd "$ROOT"
 [ -s assets/logo_frames.z ] || {
-  echo "ERROR: embedded logo missing; run python3 tools/build_startup_logo.py ../../../Logo.mp4 assets/logo_frames.z" >&2
+  echo "ERROR: embedded logo missing; run python3 tools/build_startup_logo.py assets/logo.rgba assets/logo_frames.z" >&2
   exit 1
 }
 make clean

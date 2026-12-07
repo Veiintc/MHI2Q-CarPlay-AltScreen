@@ -33,12 +33,19 @@ public final class CarPlayDisclaimerSkip {
             if (now >= lastPress && now - lastPress < REPRESS_GUARD_MS) return;
             lastPress = now;
         }
+        if (switchToCarPlay(framework, source))
+            Log.w(TAG, "TELEPHONY_POPUP_SKIP (" + source + ") -> Apple CarPlay");
+    }
+
+    /** Send the stock foreground switch event. The caller owns input deduplication. */
+    public static boolean switchToCarPlay(IFrameworkAccess framework, String source) {
         try {
             ChoiceModelApp m = framework.getHmiServiceApp().getChoiceModel(SWITCH_TO_TERMINAL_MODE_CHOICE);
             m.setValue(m.getValue() == 0 ? 1 : 0);
-            Log.w(TAG, "TELEPHONY_POPUP_SKIP (" + source + ") -> Apple CarPlay");
+            return true;
         } catch (Throwable t) {
-            Log.w(TAG, "CarPlay popup skip failed: " + t);   /* stock popup stays */
+            Log.w(TAG, "CarPlay foreground switch failed (" + source + "): " + t);
+            return false;
         }
     }
 }

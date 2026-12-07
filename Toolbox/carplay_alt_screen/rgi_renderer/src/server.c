@@ -46,7 +46,10 @@ static int g_frame_ready_sent = 0;
  * non-blocking. Preserve their order across a transient EAGAIN so the
  * FRAME_CLEARED barrier cannot disappear between an old and a new FRAME_READY. */
 #define EVENT_QUEUE_SIZE 16
-static uint8_t g_event_queue[EVENT_QUEUE_SIZE];
+static uint8_t g_event_queue[EVENT_QUEUE_SIZE][CR_PKT_SIZE];
+static uint8_t g_layout_payload[46];
+static int g_layout_set=0;
+static unsigned g_event_offset=0;
 static int g_event_head = 0;
 static int g_event_count = 0;
 
@@ -75,6 +78,7 @@ static void set_nonblocking(int fd) {
 static void clear_event_queue(void) {
     g_event_head = 0;
     g_event_count = 0;
+    g_event_offset = 0;
 }
 
 static void drop_peer(const char *reason) {
@@ -89,22 +93,22 @@ static void drop_peer(const char *reason) {
 
 static void flush_event_queue(void) {
     while (g_server_fd >= 0 && g_event_count > 0) {
-        uint8_t pkt[CR_PKT_SIZE];
         ssize_t k;
-        memset(pkt, 0, sizeof(pkt));
-        pkt[0] = g_event_queue[g_event_head];
-        k = send(g_server_fd, pkt, CR_PKT_SIZE, 0);
-        if (k == (ssize_t)CR_PKT_SIZE) {
+        k = send(g_server_fd, g_event_queue[g_event_head]+g_event_offset, CR_PKT_SIZE-g_event_offset, 0);
+        if (k > 0) g_event_offset+=(unsigned)k;
+        if (g_event_offset == CR_PKT_SIZE) {
+            g_event_offset=0;
             g_event_head = (g_event_head + 1) % EVENT_QUEUE_SIZE;
             g_event_count--;
             continue;
         }
+        if(k>0)continue;
+        if(k<0&&errno==EINTR)continue;
         if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
 
-        /* A short TCP write cannot be resumed as a fresh 48-byte protocol
-         * packet. Reset the connection: Java clears frameReady/clearPending on
-         * disconnect, then READY state is replayed on reconnect. */
-        drop_peer(k >= 0 ? "short event write" : strerror(errno));
+        /* Positive short writes resume at the saved offset. Zero or fatal
+         * errors invalidate the peer and its presentation readiness. */
+        drop_peer(k == 0 ? "zero event write" : strerror(errno));
         return;
     }
 }
@@ -121,7 +125,9 @@ static void send_event(uint8_t event_id) {
     }
 
     tail = (g_event_head + g_event_count) % EVENT_QUEUE_SIZE;
-    g_event_queue[tail] = event_id;
+    memset(g_event_queue[tail],0,CR_PKT_SIZE);
+    g_event_queue[tail][0] = event_id;
+    if(event_id==EVT_RGI_LAYOUT)memcpy(g_event_queue[tail]+2,g_layout_payload,46);
     g_event_count++;
     flush_event_queue();
 }
@@ -201,7 +207,10 @@ void cr_server_poll(void) {
                 fprintf(stderr, "%s server: connected to 127.0.0.1:%d\n", log_stamp(), g_target_port);
                 g_recv_len = 0;
                 clear_event_queue();
-                if (g_ready_sent) send_event(EVT_READY);
+                if (g_ready_sent) {
+                    send_event(EVT_READY);
+                    if(g_layout_set)send_event(EVT_RGI_LAYOUT);
+                }
                 if (g_frame_ready_sent) send_event(EVT_FRAME_READY);
             }
         }
@@ -248,6 +257,12 @@ void cr_server_send_heartbeat(void) {
 void cr_server_mark_ready(void) {
     g_ready_sent = 1;
     send_event(EVT_READY);
+    if(g_layout_set)send_event(EVT_RGI_LAYOUT);
+}
+
+void cr_server_set_rgi_layout(const uint8_t payload[46]) {
+    memcpy(g_layout_payload,payload,46);g_layout_set=1;
+    if(g_ready_sent)send_event(EVT_RGI_LAYOUT);
 }
 
 void cr_server_mark_frame_ready(void) {

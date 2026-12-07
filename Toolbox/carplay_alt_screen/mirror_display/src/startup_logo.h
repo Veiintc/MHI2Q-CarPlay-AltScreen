@@ -1,7 +1,7 @@
 #ifndef STARTUP_LOGO_H
 #define STARTUP_LOGO_H
 
-/* Host-decoded Logo.mp4. One zlib frame is inflated at a time; no video
+/* Host-prepared embedded logo. One zlib frame is inflated at a time; no video
  * decoder or full-clip buffer is needed on the unit. */
 class StartupLogo {
 public:

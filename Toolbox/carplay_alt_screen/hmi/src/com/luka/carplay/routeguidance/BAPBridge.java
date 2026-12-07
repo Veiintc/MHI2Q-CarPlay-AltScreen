@@ -12,6 +12,19 @@
  */
 package com.luka.carplay.routeguidance;
 
+import com.luka.carplay.cluster.ClusterLayerController;
+import com.luka.carplay.cluster.ClusterStateController;
+import com.luka.carplay.core.ScreenModule;
+import com.luka.carplay.core.ScreenNavStatusGate;
+import com.luka.carplay.framework.CrashTrace;
+import com.luka.carplay.framework.StateFile;
+import com.luka.carplay.settings.CarPlayMenuConfig;
+import de.audi.tghu.navi.app.cluster.BAPDistanceFormatter.BAPDistance;
+import de.audi.tghu.navi.app.routeguidance.IRouteManager;
+import de.audi.tghu.navi.app.util.Util;
+import java.util.GregorianCalendar;
+import org.dsi.ifc.navigation.Route;
+
 import com.luka.carplay.CarPlayHook;
 import com.luka.carplay.framework.Log;
 import de.audi.atip.base.IFrameworkAccess;
@@ -443,30 +456,40 @@ public class BAPBridge {
      * ============================================================ */
 
     public boolean init(Object naviService) { return init(naviService, false); }
-
-    public boolean init(Object naviService, boolean lowerBarTextOnly) {
-        if (initialized) return true;
-
-        try {
-            if (!(naviService instanceof CombiBAPServiceNavi)) {
-                String cls = (naviService != null) ? naviService.getClass().getName() : "null";
-                Log.e(TAG, "Init failed: service is not CombiBAPServiceNavi (" + cls + ")");
-                return false;
+    /** V4.1 reconstructed init behavior.
+     * Parameters: Object,boolean. Returns: as declared; void methods update module state.
+     */
+public boolean init(Object var1, boolean var2) {
+      if (this.initialized) {
+         return true;
+      } else {
+         try {
+            if (!(var1 instanceof CombiBAPServiceNavi)) {
+               String var3 = var1 != null ? var1.getClass().getName() : "null";
+               Log.e("BAPBridge", "Init failed: service is not CombiBAPServiceNavi (" + var3 + ")");
+               return false;
+            } else {
+               this.appConnectorNavi = new TracedNaviService((CombiBAPServiceNavi)var1);
+               this.textOnly = var2;
+               CrashTrace.step("BAP_INIT textOnly=" + this.textOnly + " service=" + var1.getClass().getName());
+               this.initialized = true;
+               Log.i("BAPBridge", "Initialized successfully (AppConnectorNavi only): " + var1.getClass().getName());
+               Log.i(
+                  "BAPBridge",
+                  "ROUTE_OUTPUT="
+                     + (this.textOnly ? "LOWER_BAR_TEXT_ONLY" : "LOWER_BAR_AND_RGI")
+                     + " lower_bar_eta=ROAD_SUFFIX renderer="
+                     + (this.textOnly ? "DISABLED" : "ENABLED")
+               );
+               return true;
             }
-            this.appConnectorNavi = (CombiBAPServiceNavi) naviService;
-            textOnly = lowerBarTextOnly;
-
-            initialized = true;
-            Log.i(TAG, "Initialized successfully (AppConnectorNavi only): " + naviService.getClass().getName());
-            Log.i(TAG, "ROUTE_OUTPUT=" + (textOnly ? "LOWER_BAR_TEXT_ONLY" : "LOWER_BAR_AND_RGI")
-                + " lower_bar_eta=ROAD_SUFFIX renderer=" + (textOnly ? "DISABLED" : "ENABLED"));
-            return true;
-
-        } catch (Exception e) {
-            Log.e(TAG, "Init failed", e);
+         } catch (Exception var4) {
+            Log.e("BAPBridge", "Init failed", var4);
             return false;
-        }
-    }
+         }
+      }
+   }
+
 
     /**
      * Reach into the HMI Navigation singleton and command native nav
@@ -679,136 +702,106 @@ public class BAPBridge {
             Log.i(TAG, "REPLACE: takeover disengaged (stock RG gate reopened)");
         } catch (Throwable t) { /* ignore */ }
     }
-
-    /* ============================================================
-     * Lifecycle
-     * ============================================================ */
-
-    public boolean onStart() {
-        if (!initialized) return false;
-
-        try {
-            bapSessionStarted = false;
-            startupFramePending = true;
-            showRealManeuver = false;
-            clearPositionScroll();
-            inApproachZone = false;
-            latchedPositionText = "";
-            routeTextPublished = false;
-            infoPhase = 0;
-            lastEtaSeconds = -1L;
-            lastTimeRemainingSeconds = -1L;
-            lastTimeRemainingSampleSeconds = -1L;
-            lastDistanceToDestinationM = -1;
-            lastFirstManeuverIdx = -1;
-            lastFirstManeuverVer = -1;
-            lastFirstRouteGeneration = -1L;
-            resetActionBlinkState();
-            synchronized (distanceToManeuverLock) {
-                hasLastDistM = false;
-                lastDistM = 0;
-                lastBarOn = false;
-                lastBar = 0;
+    /** V4.1 reconstructed onStart behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+public boolean onStart() {
+      if (!this.initialized) {
+         return false;
+      } else {
+         try {
+            this.bapSessionStarted = false;
+            this.startupFramePending = true;
+            this.showRealManeuver = false;
+            this.rendererRealManeuver = false;
+            this.lastManeuverRaw = "";
+            this.clearPositionScroll();
+            this.inApproachZone = false;
+            this.latchedPositionText = "";
+            this.routeTextPublished = false;
+            this.infoPhase = 0;
+            this.lastEtaSeconds = -1L;
+            this.lastTimeRemainingSeconds = -1L;
+            this.lastTimeRemainingSampleSeconds = -1L;
+            this.lastDistanceToDestinationM = -1;
+            this.lastFirstManeuverIdx = -1;
+            this.lastFirstManeuverVer = -1;
+            this.lastFirstRouteGeneration = -1L;
+            this.resetActionBlinkState();
+            synchronized (this.distanceToManeuverLock) {
+               this.hasLastDistM = false;
+               this.lastDistM = 0;
+               this.lastBarOn = false;
+               this.lastBar = 0;
             }
 
-            if (textOnly) {
-                /* Claim only FctID 19/20 while CarPlay guides. Stock navigation,
-                 * its RG stream and FctID 21/22/46 are left untouched. */
-                com.luka.carplay.core.ScreenNavStatusGate.setCurrentPositionInfoBlocked(true, true);
-                bapSessionStarted = true;
-                try {
-                    appConnectorNavi.updateTurnToInfo("", "");
-                    appConnectorNavi.updateCurrentPositionInfo(ROUTE_TEXT_PENDING);
-                } catch (Throwable t) {
-                    Log.w(TAG, "BAP FctID 19/20 text-only startup failed: " + t);
-                }
-                Log.i(TAG, "Started (LOWER_BAR_TEXT_ONLY fct=19 rg_status=UNCHANGED renderer=DISABLED)");
-                return true;
+            CrashTrace.step("BAP_START textOnly=" + this.textOnly);
+            if (this.textOnly) {
+               CrashTrace.step("BAP_START gate-policy begin");
+               ScreenNavStatusGate.setCurrentPositionInfoBlocked(true, true);
+               CrashTrace.step("BAP_START gate-policy end");
+               this.bapSessionStarted = true;
+
+               try {
+                  this.appConnectorNavi.updateTurnToInfo("", "");
+                  this.appConnectorNavi.updateCurrentPositionInfo("…");
+               } catch (Throwable var3) {
+                  Log.w("BAPBridge", "BAP FctID 19/20 text-only startup failed: " + var3);
+               }
+
+               Log.i("BAPBridge", "Started (LOWER_BAR_TEXT_ONLY fct=19 rg_status=UNCHANGED renderer=DISABLED)");
+               return true;
+            } else {
+               this.initClusterAccess();
+               if (!this.nativeStopAttempted || this.nativeStopWasRouteAbsent) {
+                  this.nativeStopAttempted = this.tryStopNativeNavigation();
+                  if (!this.nativeStopAttempted) {
+                     return false;
+                  }
+               }
+
+               ScreenNavStatusGate.setCurrentPositionInfoBlocked(true);
+               ScreenNavStatusGate.setRouteGuidanceBlocked(true);
+               this.startCustomRenderer();
+               this.forceClusterRouteInfoState(true);
+               this.computeOemManeuverSuppressed();
+               if (this.oemManeuverSuppressed) {
+                  Log.w("BAPBridge", "OEM popup suppression: RGStatus/ActiveRGType NOT asserted (VC KDK window kept closed; arrow independent of FctID44)");
+
+                  try {
+                     this.appConnectorNavi.updateManeuverState(0);
+                  } catch (Throwable var5) {
+                  }
+               } else {
+                  this.appConnectorNavi.updateRGStatus(1);
+                  this.appConnectorNavi.updateActiveRGType(0);
+                  this.sendFollowStreet();
+                  this.sendDistanceToManeuverRaw(0, false, 0);
+                  this.sendExitView();
+               }
+
+               Log.i("BAPBridge", "Started (rgType=0, cr=" + this.customRendererStarted + ")");
+               this.bapSessionStarted = true;
+
+               try {
+                  this.appConnectorNavi.updateTurnToInfo("", "");
+                  this.appConnectorNavi.updateCurrentPositionInfo("…");
+               } catch (Throwable var4) {
+                  Log.w("BAPBridge", "BAP FctID 19/20 startup fallback failed: " + var4);
+               }
+
+               return true;
             }
-            /* Action blink thread starts/stops with approach zone enter/exit
-             * (see update() near approachChanged) — not on session start.
-             * Outside approach zone the thread does nothing useful, and its
-             * 600 ms wakeups otherwise add scheduler pressure for the entire
-             * session even when the bargraph isn't pulsing. */
-
-            /*
-             * Lazy-init cluster hooks (native stream gate).
-             * Navigation singleton may not be available at init() time.
-             */
-            initClusterAccess();
-
-            /*
-             * Politely abort any in-flight native route-guidance session
-             * BEFORE we slam the BAP gate shut.  Without this, native nav
-             * stays stuck on its old route, iOS Maps detects external nav
-             * still busy on the cluster, and we get the rapid STOP_LOCATION
-             * cycle that makes both navs unusable.
-             *
-             * setRouteGuidanceAborted() alone only updates cluster UI state
-             * — it does NOT command native nav (in AppStartATF) to abort.
-             * For that we need to reach into Navigation singleton and call
-             * a real cancelRoute / stopGuidance method, but the exact name
-             * differs between firmware variants and we don't have a header.
-             * Probe several canonical names via reflection — first one that
-             * exists wins.
-             */
-            if (!nativeStopAttempted || nativeStopWasRouteAbsent) {
-                nativeStopAttempted = tryStopNativeNavigation();
-                if (!nativeStopAttempted) {
-                    return false;
-                }
-            }
-
-            /* FctIDs 19/20 are shared with stock outside RGI. Claim them only for the
-             * interval in which this bridge publishes CarPlay route text. */
-            com.luka.carplay.core.ScreenNavStatusGate.setCurrentPositionInfoBlocked(true);
-            /* Block native route-guidance BAP stream during CarPlay RG. */
-            com.luka.carplay.core.ScreenNavStatusGate.setRouteGuidanceBlocked(true);
-
-            /* Start renderer FIRST — maneuver_render owns its own managed
-             * displayable 98 (dc[80]={98,...}); bringing it up before we set
-             * rgActive/rgiValid avoids a one-frame KDK flicker. */
-            startCustomRenderer();                 /* non-blocking; readiness edges drive completion */
-
-            /* Now safe to set cluster state flags — our window is displayable 98;
-             * ctx 80 makes the encoder read it via setActiveDisplayable(4,98). */
-            forceClusterRouteInfoState(true);
-
-            /*
-             * Guidance start -- BAP text overlays for HUD + VC text.
-             *
-             * 1. RGStatus(1) - FctID 17 -> triggers startSync(0) for {17,39,23,18,49}
-             * 2. Complete sync(0) window: rgType(39), descriptor(23), distance(18), exitView(49)
-             */
-            appConnectorNavi.updateRGStatus(1);                                      /* FctID 17 -> sync(0) */
-            appConnectorNavi.updateActiveRGType(ACTIVE_RGTYPE);                      /* FctID 39 */
-
-            /* Sync(0) FctIDs: descriptor, distance, exitView */
-            sendFollowStreet();                                                      /* FctID 23 */
-            sendDistanceToManeuverRaw(0, false, 0);                                  /* FctID 18 */
-            sendExitView();                                                          /* FctID 49 */
-
-            Log.i(TAG, "Started (rgType=" + ACTIVE_RGTYPE
-                + ", cr=" + customRendererStarted + ")");
-            bapSessionStarted = true;
-            /* Keep the VC's empty "---" shell out while route text is pending.
-             * Clear the separate FctID 20 layer; never synthesize a text arrow. */
-            try {
-                appConnectorNavi.updateTurnToInfo("", "");
-                appConnectorNavi.updateCurrentPositionInfo(ROUTE_TEXT_PENDING);
-            } catch (Throwable t) {
-                Log.w(TAG, "BAP FctID 19/20 startup fallback failed: " + t);
-            }
-            return true;
-
-        } catch (Throwable e) {
-            bapSessionStarted = false;
-            clearPositionScroll();
-            rollbackFailedStart();
-            Log.e(TAG, "onStart error: " + e.getClass().getName() + ": " + e.getMessage());
+         } catch (Throwable var7) {
+            this.bapSessionStarted = false;
+            this.clearPositionScroll();
+            this.rollbackFailedStart();
+            Log.e("BAPBridge", "onStart error: " + var7.getClass().getName() + ": " + var7.getMessage());
             return false;
-        }
-    }
+         }
+      }
+   }
+
 
     /** Undo every externally visible stage of a partially completed onStart().  CarPlayApp and
      * RouteGuidance are allowed to retry, so leaving RGStatus=1, gfxAvailable, or a half-owned
@@ -959,350 +952,304 @@ public class BAPBridge {
             Log.e(TAG, "onShutdown error", e);
         }
     }
-
-    /* ============================================================
-     * Update
-     * ============================================================ */
-
-    public boolean update(RouteGuidance.State s) {
-        if (!initialized || s == null) return false;
-        if (textOnly) return updateLowerBarOnly(s);
-        initClusterAccess();
-
-        int failureSerial = rendererSendFailureSerial;
-        int dirty = s.dirtyMask;
-        lowerBarKomo.update(csRef, s);
-        cacheTravelInfo(s, dirty);
-        if (dirty == 0) return false;
-        int crIconMask = RouteGuidance.State.DIRTY_MANEUVER_ICON
-            | RouteGuidance.State.DIRTY_MANEUVER_LIST
-            | RouteGuidance.State.DIRTY_MANEUVER_COUNT;
-        if ((dirty & crIconMask) != 0) {
-            synchronized (this) {
-                // Neither this update nor the blink worker may paint the old
-                // arrow with the next maneuver's progress before it is queued.
-                rendererManeuverPending = true;
-            }
-        }
-
-        try {
-            /*
-             * Explicit clear: count dropped to 0.  But only treat it as a real clear
-             * if the route itself is inactive (routeState < 1).
-             */
-            boolean explicitClear = ((dirty & RouteGuidance.State.DIRTY_MANEUVER_COUNT) != 0)
-                && (s.maneuverCount == 0)
-                && (s.routeState <= 0);
-            int distM = s.distManeuverM;
-            int[] idxs = getManeuverIndexList(s);
-            boolean hasManeuverList = (idxs != null && idxs.length > 0);
-            boolean hasAnyManeuver = hasManeuverList || (s.maneuverCount > 0);
-            boolean shouldClearManeuver = (s.maneuverCount == 0) && (s.routeState <= 0);
-
-            int firstIdx = primaryManeuverIndex(s);
-            int type0 = (firstIdx >= 0 && s.mType != null && firstIdx < s.mType.length) ? s.mType[firstIdx] : -1;
-            boolean showManeuver = ManeuverMapper.isValidType(type0);
-
-            /* Highway-aware prepare thresholds (meters).
-             *
-             * iOS sends `step.distance` (= s.mDistance[idx]) — the length of
-             * the route segment between the previous maneuver and this one.
-             * Long step (>2 km) = highway/limited-access road; short step
-             * = city.  This catches `MT_KEEP_RIGHT` / `MT_LEFT_TURN` on
-             * highways which the type-based check would miss.
-             * Fallback: when step length unknown (route setup), fall back
-             * to the maneuver-type heuristic. */
-            int rawStepM = (firstIdx >= 0 && s.mDistance != null
-                    && firstIdx < s.mDistance.length) ? s.mDistance[firstIdx] : -1;
-            boolean isHighway;
-            if (rawStepM > 0) {
-                isHighway = rawStepM > HIGHWAY_STEP_THRESHOLD_M;
-            } else {
-                isHighway = (type0 >= 0) && ManeuverMapper.isHighwayManeuver(type0);
-            }
-            int prepareThreshold  = isHighway ? HIGHWAY_PREPARE_THRESHOLD_M : CITY_PREPARE_THRESHOLD_M;
-            int bargraphDenominatorM = getBargraphDenominatorM(s, firstIdx, prepareThreshold);
-            updateActionBlinkContext(
-                hasManeuverList && showManeuver && (bargraphDenominatorM > 0) && !shouldClearManeuver && !explicitClear,
-                distM, bargraphDenominatorM);
-
-            /*
-             * Approach zone detection.
-             *
-             * Reset cached state only when the PRIMARY maneuver actually
-             * changes — not on every list update.  iOS sends DIRTY_MANEUVER_LIST
-             * for additions/reorders too; resetting in those cases caused a
-             * one-frame flicker to FOLLOW_STREET when distM was transiently
-             * unknown (slot reassign in the same delta).
-             *
-             * "Primary changed" = different slot index OR same slot but new
-             * mVer (LRU reassigned the slot to a different iAP2 index). */
-            int currentFirstVer = (firstIdx >= 0 && s.mVer != null
-                    && firstIdx < s.mVer.length) ? s.mVer[firstIdx] : -1;
-            boolean primaryChanged = (firstIdx != lastFirstManeuverIdx)
-                || (currentFirstVer != lastFirstManeuverVer)
-                || s.routeGeneration != lastFirstRouteGeneration;
-            if (primaryChanged) {
-                inApproachZone = false;
-                lastFirstManeuverIdx = firstIdx;
-                lastFirstManeuverVer = currentFirstVer;
-                lastFirstRouteGeneration = s.routeGeneration;
-            }
-            boolean hasUsableDistance = (distM > 0);
-            /* Treat arrival types as approach state even with distM==0 so their
-             * maneuver-state transition remains Prepare rather than Follow. */
-            boolean isArrival = (type0 == ManeuverMapper.MT_ARRIVE_END_OF_NAVIGATION
-                || type0 == ManeuverMapper.MT_ARRIVE_AT_DESTINATION
-                || type0 == ManeuverMapper.MT_ARRIVE_END_OF_DIRECTIONS
-                || type0 == ManeuverMapper.MT_ARRIVE_DESTINATION_LEFT
-                || type0 == ManeuverMapper.MT_ARRIVE_DESTINATION_RIGHT);
-            boolean nowApproach = ManeuverDistancePolicy.showReal(distM, prepareThreshold,
-                isArrival, false, inApproachZone);
-            boolean realNow = showManeuver && hasManeuverList && !explicitClear
-                && !shouldClearManeuver && ManeuverDistancePolicy.showReal(distM,
-                    prepareThreshold, isArrival,
-                    distM == 0 && startupFramePending && s.routeState > 0,
-                    primaryChanged ? nowApproach : showRealManeuver);
-            if (realNow != showRealManeuver) {
-                showRealManeuver = realNow;
-                dirty |= crIconMask;
-                rendererManeuverPending = true;
-            }
-            boolean approachChanged = hasUsableDistance
-                && (nowApproach != inApproachZone)
-                && showManeuver && hasManeuverList;
-            if (approachChanged) {
-                dirty |= RouteGuidance.State.DIRTY_DIST_MAN
-                       | RouteGuidance.State.DIRTY_LANE_GUIDANCE
-                       | RouteGuidance.State.DIRTY_MANEUVER_TEXT
-                       | RouteGuidance.State.DIRTY_MANEUVER_ICON;  /* BAP needs icon refresh for approach/follow */
-                inApproachZone = nowApproach;
-                Log.i(TAG, "Approach zone " + (nowApproach ? "ENTER" : "EXIT")
-                    + " (dist=" + distM + "m, highway=" + isHighway
-                    + ", prepThr=" + prepareThreshold + ", barDen=" + bargraphDenominatorM + ")");
-
-                /* Lazy-start action blink: only spin the 600 ms blink loop
-                 * while we're actually in the approach zone, where it drives
-                 * the BAP+renderer bargraph pulse in lockstep.  Outside the
-                 * zone the loop does nothing useful but its wakeups still
-                 * contend with the cluster compositor and TCP traffic. */
-                if (nowApproach) {
-                    startActionBlinkThread();
-                } else {
-                    stopActionBlinkThread();
-                }
-            }
-
-            /*
-             * 1. Maneuver icons (FctID 23)
-             */
-            boolean descriptorSent = false;
-            if ((dirty & (RouteGuidance.State.DIRTY_MANEUVER_ICON |
-                          RouteGuidance.State.DIRTY_MANEUVER_LIST |
-                          RouteGuidance.State.DIRTY_MANEUVER_COUNT)) != 0) {
-                if (explicitClear) {
-                    sendNoSymbol();
-                    descriptorSent = true;
-                } else if (hasManeuverList) {
-                    if (showManeuver) {
-                        if (showRealManeuver) sendManeuvers(s);
-                        else sendFollowStreet();
-                        descriptorSent = true;
-                    } else if (shouldClearManeuver) {
-                        sendNoSymbol();
-                        descriptorSent = true;
-                    } else if (hasAnyManeuver) {
-                    }
-                } else if (shouldClearManeuver) {
-                    sendNoSymbol();
-                    descriptorSent = true;
-                } else if (hasAnyManeuver) {
-                }
-            }
-
-            /*
-             * 2. ExitView (FctID 49) - must change on every descriptor send so
-             *    AppConnectorNavi's sendStatusIfChanged actually sends it,
-             *    completing the FSG sync(1) window for {23,18,49}.
-             */
-            if (descriptorSent) {
-                sendExitView();
-            }
-
-            /*
-             * 3. Distance to maneuver (FctID 18)
-             *
-             * Distance is converted with native BAPDistanceFormatter rules.
-             */
-            if ((dirty & (RouteGuidance.State.DIRTY_DIST_MAN |
-                          RouteGuidance.State.DIRTY_MANEUVER_ICON |
-                          RouteGuidance.State.DIRTY_MANEUVER_LIST |
-                          RouteGuidance.State.DIRTY_MANEUVER_COUNT)) != 0) {
-                boolean transientNoDistance = (distM <= 0)
-                    && !shouldClearManeuver
-                    && !explicitClear
-                    && hasManeuverList
-                    && hasAnyManeuver;
-                if (transientNoDistance) {
-                    replayDistanceToManeuver();
-                } else if (distM <= 0 || shouldClearManeuver) {
-                    resetActionBlinkState();
-                    sendDistanceToManeuverRaw(0, false, 0);
-                } else {
-                    boolean inAction = (bargraphDenominatorM > 0) && (distM <= bargraphDenominatorM);
-                    boolean bargraphOn = false;
-                    int bargraph = 0;
-                    if (inAction) {
-                        bargraphOn = true;
-                        bargraph = (distM * 100) / bargraphDenominatorM;
-                        if (bargraph < 0) bargraph = 0;
-                        if (bargraph > 100) bargraph = 100;
-                        if (bargraph < BARGRAPH_BLINK_PERCENT) {
-                            /* Blink zone: the 600 ms worker sends FctID 18 and
-                             * maneuver_render together from one state snapshot. */
-                        } else {
-                            sendDistanceToManeuverRaw(distM, bargraphOn, bargraph);
-                        }
-                    } else {
-                        /* Reset blink phase under `this` — the BAPActionBlink thread reads and
-                         * toggles actionBlinkFull inside sendActionBlinkTick's synchronized(this).
-                         * A bare write here (bus thread) races that toggle (lost update / stale
-                         * read).  Keep the send OUTSIDE the lock to preserve this<distanceToManeuverLock. */
-                        synchronized (this) {
-                            actionBlinkFull = true;
-                        }
-                        sendDistanceToManeuverRaw(distM, bargraphOn, bargraph);
-                    }
-                }
-            }
-
-            /* 4. All route text lives in CurrentPositionInfo (FctID 19).
-             * Phase 0: angle-quoted exit/signpost, else next road, else current road.
-             * Phase 1: compact remaining duration. Both phases end in " | arrival".
-             * FctID 20 stays empty in both phases. */
-            publishRouteInfoText(s, dirty);
-
-            /*
-             * 5. Maneuver state (FctID 55) - for HUD
-             */
-            if ((dirty & (RouteGuidance.State.DIRTY_MANEUVER_STATE |
-                          RouteGuidance.State.DIRTY_MANEUVER_ICON |
-                          RouteGuidance.State.DIRTY_MANEUVER_LIST |
-                          RouteGuidance.State.DIRTY_MANEUVER_COUNT |
-                          RouteGuidance.State.DIRTY_DIST_MAN)) != 0) {
-                if (explicitClear) {
-                    appConnectorNavi.updateManeuverState(0);
-                } else if (shouldClearManeuver || (hasManeuverList && showManeuver)) {
-                    int bapState;
-                    if (showManeuver) {
-                        if (!showRealManeuver) bapState = 1; /* Follow street */
-                        else if (hasUsableDistance && bargraphDenominatorM > 0 && distM <= bargraphDenominatorM) {
-                            bapState = 4;   /* Action */
-                        } else {
-                            bapState = 2;   /* Prepare */
-                        }
-                    } else {
-                        bapState = 0;
-                    }
-                    appConnectorNavi.updateManeuverState(bapState);
-                } else if (hasManeuverList && hasAnyManeuver) {
-                    appConnectorNavi.updateManeuverState(1);
-                } else if (hasAnyManeuver && !hasManeuverList) {
-                }
-            }
-
-            /*
-             * 6. Lane guidance (FctID 24)
-             */
-            int laneRecomputeMask = RouteGuidance.State.DIRTY_LANE_GUIDANCE
-                | RouteGuidance.State.DIRTY_ROUTE_STATE
-                | RouteGuidance.State.DIRTY_MANEUVER_LIST
-                | RouteGuidance.State.DIRTY_MANEUVER_COUNT;
-            if ((dirty & laneRecomputeMask) != 0) {
-                /* Trust iOS's display intent — `laneGuidanceShowing` is the
-                 * authoritative signal.  iOS sets it to 1 only when its own
-                 * navigation manager (MNGuidanceManager._considerLaneGuidance)
-                 * has decided to show lanes for the user, based on the lane
-                 * event's startValidRouteCoordinate / endValidRouteCoordinate
-                 * range.  This naturally covers:
-                 *   - highway pre-positioning (shows 1-2 km early)
-                 *   - active lane choice (right at the maneuver)
-                 *   - hide on exit (showing→0 once past endValidRouteCoordinate)
-                 * No `nowApproach` gate — that would override iOS's range. */
-                boolean wantLaneGuidance = laneGuidanceVisible(s);
-                if (wantLaneGuidance) {
-                    sendLaneGuidance(s);
-                } else {
-                    appConnectorNavi.updateLaneGuidance(false, new CombiBAPNaviLaneGuidanceData[0]);
-                }
-            }
-
-            /* 7. Distance to destination (FctID 21) */
-            if ((dirty & RouteGuidance.State.DIRTY_DIST_DEST) != 0) {
-                sendDistanceToDestinationRaw(s.distDestM, false);
-            }
-
-            /* 8. Time to destination (FctID 22) always remains absolute ETA.
-             * The click presentation is separate text in FctID 19 only. */
-            if ((dirty & (RouteGuidance.State.DIRTY_TIME_REMAINING |
-                          RouteGuidance.State.DIRTY_ETA)) != 0) {
-                publishTimeToDestinationForMode();
-            }
-
-            /* 9. Destination info (FctID 46) - via AppConnectorNavi */
-            if ((dirty & RouteGuidance.State.DIRTY_DESTINATION) != 0) {
-                String dest = (s.destination != null) ? s.destination : "";
-                dest = limitUtf8(dest, 50);
-                CombiBAPNaviDestination naviDest =
-                    new CombiBAPNaviDestination("", "", dest, "", "", "", "");
-                CombiBAPDestinationInfo destInfo = new CombiBAPDestinationInfo(naviDest);
-                appConnectorNavi.updateDestinationInfo(destInfo);
-            }
-
-            /* 10. maneuver_render: the real maneuver stays visible at every
-             * distance; approach state controls only arrow progress timing. */
-            /* Non-blocking state advance.  READY/FRAME_READY also wakes RouteGuidance when no
-             * further iOS RGI delta arrives (the cold-boot case). */
-            if (!customRendererStarted && csRef != null) startCustomRenderer();
-
-            if (rendererClient != null && customRendererStarted) {
-                if (!refreshRendererViewport()) noteRendererSendResult(false);
-                /* Link-loss → noteRendererSendResult drops the view; the retry above reconnects. */
-
-                // Lanes have their own active event and visibility, just as
-                // HUD FctID 24. They never refresh or transition the maneuver.
-                if (lastCrLaneGuidance == null || (dirty & laneRecomputeMask) != 0) {
-                    LaneGuidanceSnapshot lanes = rendererLaneGuidance(s, laneGuidanceVisible(s));
-                    if (!lanes.same(lastCrLaneGuidance)) {
-                        boolean ok = rendererClient.sendLaneGuidance(lanes);
-                        lastCrLaneGuidance = ok ? lanes : null;
-                        noteRendererSendResult(ok);
-                    }
-                }
-                /* Check if rendered maneuver actually changed */
-                boolean iconChanged = false;
-                if ((dirty & crIconMask) != 0) {
-                    if (showManeuver && hasManeuverList && !explicitClear && !shouldClearManeuver) {
-                        iconChanged = updateRendererIfChanged(s, bargraphDenominatorM);
-                    }
-                }
-                /* Maneuver packets carry initial progress. Replays and distance
-                 * deltas reuse the exact last HUD phase after identity is accepted. */
-                if (!iconChanged && (approachChanged || (dirty &
-                        (crIconMask | RouteGuidance.State.DIRTY_DIST_MAN)) != 0)) {
-                    updateRendererProgress(s, bargraphDenominatorM);
-                }
-            }
-
-            // Enqueue failure is not a successful publication, even when a
-            // later progress/lane command succeeded. Replay one shared snapshot.
-            return rendererSendFailureSerial == failureSerial;
-
-        } catch (Exception e) {
-            Log.e(TAG, "update error", e);
+    /** V4.1 reconstructed update behavior.
+     * Parameters: RouteGuidance.State. Returns: as declared; void methods update module state.
+     */
+public boolean update(RouteGuidance.State var1) {
+      if (!this.initialized || var1 == null) {
+         return false;
+      } else if (this.textOnly) {
+         return this.updateLowerBarOnly(var1);
+      } else {
+         this.initClusterAccess();
+         int var2 = this.rendererSendFailureSerial;
+         int var3 = var1.dirtyMask;
+         this.lowerBarKomo.update(this.csRef, var1);
+         this.cacheTravelInfo(var1, var3);
+         if (var3 == 0) {
             return false;
-        }
-    }
+         } else {
+            char var4 = '而';
+            if ((var3 & var4) != 0) {
+               synchronized (this) {
+                  this.rendererManeuverPending = true;
+               }
+            }
+
+            try {
+               boolean var5 = (var3 & 4) != 0 && var1.maneuverCount == 0 && var1.routeState <= 0;
+               int var6 = var1.distManeuverM;
+               int[] var7 = getManeuverIndexList(var1);
+               boolean var8 = var7 != null && var7.length > 0;
+               boolean var9 = var8 || var1.maneuverCount > 0;
+               boolean var10 = var1.maneuverCount == 0 && var1.routeState <= 0;
+               int var11 = primaryManeuverIndex(var1);
+               int var12 = var11 >= 0 && var1.mType != null && var11 < var1.mType.length ? var1.mType[var11] : -1;
+               boolean var13 = ManeuverMapper.isValidType(var12);
+               int var14 = var11 >= 0 && var1.mDistance != null && var11 < var1.mDistance.length ? var1.mDistance[var11] : -1;
+               boolean var15;
+               if (var14 > 0) {
+                  var15 = var14 > 2000;
+               } else {
+                  var15 = var12 >= 0 && ManeuverMapper.isHighwayManeuver(var12);
+               }
+
+               int var16 = var15 ? 1000 : 350;
+               int var17 = getBargraphDenominatorM(var1, var11, var16);
+               this.updateActionBlinkContext(var8 && var13 && var17 > 0 && !var10 && !var5, var6, var17);
+               int var18 = var11 >= 0 && var1.mVer != null && var11 < var1.mVer.length ? var1.mVer[var11] : -1;
+               boolean var19 = var11 != this.lastFirstManeuverIdx
+                  || var18 != this.lastFirstManeuverVer
+                  || var1.routeGeneration != this.lastFirstRouteGeneration;
+               if (var19) {
+                  this.inApproachZone = false;
+                  this.lastFirstManeuverIdx = var11;
+                  this.lastFirstManeuverVer = var18;
+                  this.lastFirstRouteGeneration = var1.routeGeneration;
+               }
+
+               boolean var20 = var6 > 0;
+               boolean var21 = var12 == 10 || var12 == 12 || var12 == 27 || var12 == 24 || var12 == 25;
+               boolean var22 = ManeuverDistancePolicy.showReal(var6, var16, var21, false, this.inApproachZone);
+               boolean alwaysShowNext = CarPlayMenuConfig.alwaysShowNextManeuver();
+               boolean previewChanged = alwaysShowNext != this.lastAlwaysShowNext;
+               if (previewChanged || !this.previewModeLogged) {
+                  this.lastAlwaysShowNext = alwaysShowNext;
+                  this.previewModeLogged = true;
+                  Log.i("BAPBridge", "DISPLAY_PREVIEW mode=" + (alwaysShowNext ? "next" : "follow_road"));
+               }
+               boolean newPreview = var19 || previewChanged;
+               boolean var23 = var13
+                  && var8
+                  && !var5
+                  && !var10
+                  && ManeuverDistancePolicy.showPreview(alwaysShowNext, var6, var16, var21,
+                     var6 == 0 && this.startupFramePending && var1.routeState > 0, newPreview ? var22 : this.showRealManeuver);
+               if (var23 != this.showRealManeuver) {
+                  this.showRealManeuver = var23;
+                  var3 |= var4;
+                  this.rendererManeuverPending = true;
+               }
+
+               boolean var24 = var23;
+               this.rendererRealThresholdM = var16;
+               if (ClusterLayerController.isCustomPackActive()) {
+                  this.rendererRealThresholdM = ManeuverDistancePolicy.packThreshold(var14, var12 >= 0 && ManeuverMapper.isHighwayManeuver(var12));
+                  var24 = var13
+                     && var8
+                     && !var5
+                     && !var10
+                     && ManeuverDistancePolicy.showPreview(
+                        alwaysShowNext, var6,
+                        this.rendererRealThresholdM,
+                        var21,
+                        var6 == 0 && this.startupFramePending && var1.routeState > 0,
+                        newPreview ? ManeuverDistancePolicy.showReal(var6, this.rendererRealThresholdM, var21, false, false) : this.rendererRealManeuver
+                     );
+               }
+
+               boolean var25 = var24 != this.rendererRealManeuver;
+               if (var25) {
+                  this.rendererRealManeuver = var24;
+                  this.rendererManeuverPending = true;
+               }
+
+               boolean var26 = var20 && var22 != this.inApproachZone && var13 && var8;
+               if (var26) {
+                  var3 |= 2195584;
+                  this.inApproachZone = var22;
+                  Log.i(
+                     "BAPBridge",
+                     "Approach zone "
+                        + (var22 ? "ENTER" : "EXIT")
+                        + " (dist="
+                        + var6
+                        + "m, highway="
+                        + var15
+                        + ", prepThr="
+                        + var16
+                        + ", barDen="
+                        + var17
+                        + ")"
+                  );
+                  if (var22) {
+                     this.startActionBlinkThread();
+                  } else {
+                     this.stopActionBlinkThread();
+                  }
+               }
+
+               boolean var27 = false;
+               if ((var3 & 32780) != 0) {
+                  if (!this.oemManeuverSuppressed && !var5) {
+                     if (var8) {
+                        if (var13) {
+                           if (this.showRealManeuver) {
+                              this.sendManeuvers(var1);
+                           } else {
+                              this.sendFollowStreet();
+                           }
+
+                           var27 = true;
+                        } else if (var10) {
+                           this.sendNoSymbol();
+                           var27 = true;
+                        } else if (var9) {
+                        }
+                     } else if (var10) {
+                        this.sendNoSymbol();
+                        var27 = true;
+                     } else if (var9) {
+                     }
+                  } else {
+                     if (this.oemManeuverSuppressed && !this.oemSuppressGateLogged) {
+                        this.oemSuppressGateLogged = true;
+                        Log.w(
+                           "BAPBridge",
+                           "OEM popup suppression gate ACTIVE: NO_SYMBOL instead of maneuver descriptor (showReal="
+                              + this.showRealManeuver
+                              + ", distM="
+                              + var6
+                              + ")"
+                        );
+                     }
+
+                     this.sendNoSymbol();
+                     var27 = true;
+                  }
+               }
+
+               if (var27) {
+                  this.sendExitView();
+               }
+
+               if ((var3 & 32908) != 0) {
+                  boolean var28 = var6 <= 0 && !var10 && !var5 && !this.oemManeuverSuppressed && var8 && var9;
+                  if (var28) {
+                     this.replayDistanceToManeuver();
+                  } else if (!this.oemManeuverSuppressed && var6 > 0 && !var10) {
+                     boolean var29 = var17 > 0 && var6 <= var17;
+                     boolean var30 = false;
+                     int var31 = 0;
+                     if (var29) {
+                        var30 = true;
+                        var31 = var6 * 100 / var17;
+                        if (var31 < 0) {
+                           var31 = 0;
+                        }
+
+                        if (var31 > 100) {
+                           var31 = 100;
+                        }
+
+                        if (var31 >= 20) {
+                           this.sendDistanceToManeuverRaw(var6, var30, var31);
+                        }
+                     } else {
+                        synchronized (this) {
+                           this.actionBlinkFull = true;
+                        }
+
+                        this.sendDistanceToManeuverRaw(var6, var30, var31);
+                     }
+                  } else {
+                     this.resetActionBlinkState();
+                     this.sendDistanceToManeuverRaw(0, false, 0);
+                  }
+               }
+
+               this.publishRouteInfoText(var1, var3);
+               if ((var3 & 32910) != 0) {
+                  if (!this.oemManeuverSuppressed && !var5) {
+                     if (var10 || var8 && var13) {
+                        byte var37;
+                        if (var13) {
+                           if (!this.showRealManeuver) {
+                              var37 = 1;
+                           } else if (var20 && var17 > 0 && var6 <= var17) {
+                              var37 = 4;
+                           } else {
+                              var37 = 2;
+                           }
+                        } else {
+                           var37 = 0;
+                        }
+
+                        this.appConnectorNavi.updateManeuverState(var37);
+                     } else if (var8 && var9) {
+                        this.appConnectorNavi.updateManeuverState(1);
+                     } else if (var9 && !var8) {
+                     }
+                  } else {
+                     this.appConnectorNavi.updateManeuverState(0);
+                  }
+               }
+
+               int var38 = 2097165;
+               if ((var3 & var38) != 0) {
+                  boolean var39 = laneGuidanceVisible(var1);
+                  if (var39) {
+                     this.sendLaneGuidance(var1);
+                  } else {
+                     this.appConnectorNavi.updateLaneGuidance(false, new CombiBAPNaviLaneGuidanceData[0]);
+                  }
+               }
+
+               if ((var3 & 16) != 0) {
+                  this.sendDistanceToDestinationRaw(var1.distDestM, false);
+               }
+
+               if ((var3 & 3072) != 0) {
+                  this.publishTimeToDestinationForMode();
+               }
+
+               if ((var3 & 8192) != 0) {
+                  String var40 = var1.destination != null ? var1.destination : "";
+                  var40 = limitUtf8(var40, 50);
+                  CombiBAPNaviDestination var45 = new CombiBAPNaviDestination("", "", var40, "", "", "", "");
+                  CombiBAPDestinationInfo var48 = new CombiBAPDestinationInfo(var45);
+                  this.appConnectorNavi.updateDestinationInfo(var48);
+               }
+
+               if (!this.customRendererStarted && this.csRef != null) {
+                  this.startCustomRenderer();
+               }
+
+               if (this.rendererClient != null && this.customRendererStarted) {
+                  if (!this.refreshRendererViewport()) {
+                     this.noteRendererSendResult(false);
+                  }
+
+                  if (this.lastCrLaneGuidance == null || (var3 & var38) != 0) {
+                     LaneGuidanceSnapshot var42 = rendererLaneGuidance(var1, laneGuidanceVisible(var1));
+                     if (!var42.same(this.lastCrLaneGuidance)) {
+                        boolean var46 = this.rendererClient.sendLaneGuidance(var42);
+                        this.lastCrLaneGuidance = var46 ? var42 : null;
+                        this.noteRendererSendResult(var46);
+                     }
+                  }
+
+                  boolean var43 = false;
+                  if (((var3 & var4) != 0 || var25) && var13 && var8 && !var5 && !var10) {
+                     var43 = this.updateRendererIfChanged(var1, var17);
+                  }
+
+                  if (!var43 && (var26 || (var3 & (var4 | 128)) != 0)) {
+                     this.updateRendererProgress(var1, var17);
+                  }
+
+                  this.publishRgiCardFields(var1);
+               }
+
+               return this.rendererSendFailureSerial == var2;
+            } catch (Exception var36) {
+               Log.e("BAPBridge", "update error", var36);
+               return false;
+            }
+         }
+      }
+   }
+
 
     /**
      * Authoritative permission for RouteGuidance to expose context 80:
@@ -1407,51 +1354,74 @@ public class BAPBridge {
             latchedPositionText = normalizeRouteText(s.currentRoad);
         }
     }
+    /** V4.1 reconstructed publishRouteTextForMode behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private void publishRouteTextForMode() {
+      boolean var1 = ScreenModule.isSmallScreenViewArea();
+      String var2 = this.infoPhase == 0 ? "" : (var1 ? this.buildShortSummary() : this.buildTripSummary());
+      long var3 = this.currentArrivalSeconds();
+      String var5 = "";
+      String var6 = "";
+      if (var2.length() == 0) {
+         var2 = this.latchedPositionText;
+         var5 = this.positionPrefix;
+         var6 = this.positionSuffix;
+      } else if (var2.startsWith("◌ ")) {
+         var5 = "◌ ";
+         var2 = var2.substring(var5.length());
+      }
 
-    private void publishRouteTextForMode() {
-        boolean smallScreen = com.luka.carplay.core.ScreenModule.isSmallScreenViewArea();
-        String text = infoPhase == 0 ? "" : (smallScreen ? buildShortSummary() : buildTripSummary());
-        long arrivalSeconds = currentArrivalSeconds();
-        String before = "", after = "";
-        if (text.length() == 0) {
-            text = latchedPositionText;
-            before = positionPrefix;
-            after = positionSuffix;
-        } else if (text.startsWith(ROUTE_TIME_PREFIX)) {
-            before = ROUTE_TIME_PREFIX;
-            text = text.substring(before.length());
-        }
-        if (text.length() == 0) text = ROUTE_TEXT_PENDING;
-        boolean suppliedArrival = containsArrivalClock(text);
-        text = normalizeEtaLabel(text);
-        if (!suppliedArrival && arrivalSeconds >= 0L) {
-            String clock = formatArrivalForText(arrivalSeconds);
-            // Keep the ETA visible on every scrolling fragment; the planner reserves
-            // both its pixel width and UTF-8 bytes before fitting the road text.
-            after += " | " + clock.substring(ROUTE_TIME_PREFIX.length());
-        }
-        boolean changed = positionScroll.configure(text, before, after, positionRestart);
-        positionScrollChanged |= changed;
-        positionRestart = false;
-        if (changed && (positionScroll.missingGlyphs || positionScroll.isFallback())) {
-            Log.w(TAG, "CurrentPosition font coverage=" + !positionScroll.missingGlyphs
-                + " oversized-cluster=" + positionScroll.isFallback());
-        }
-        /* Keep the stock text gate for FctID 20. Timer ticks only write FctID 19. */
-        String frame = positionScroll.current();
-        boolean delivered = false;
-        try {
-            appConnectorNavi.updateTurnToInfo("", "");
-            appConnectorNavi.updateCurrentPositionInfo(frame);
-            delivered = true;
-        } finally {
-            if (!delivered) positionScroll.failed(System.currentTimeMillis());
-        }
-        lastPositionSent = frame;
-        positionScroll.sent(System.currentTimeMillis());
-        positionSendFailed = false;
-        routeTextPublished = true;
-    }
+      if (var2.length() == 0) {
+         var2 = "…";
+      }
+
+      boolean var7 = containsArrivalClock(var2);
+      var2 = normalizeEtaLabel(var2);
+      if (!var7 && var3 >= 0L) {
+         String var8 = formatArrivalForText(var3);
+         var6 = var6 + " | " + var8.substring("◌ ".length());
+      }
+
+      CrashTrace.step(
+         "ROUTE_TEXT plan begin phase="
+            + this.infoPhase
+            + " small="
+            + var1
+            + " text="
+            + TracedNaviService.text(var2)
+            + " before="
+            + TracedNaviService.text(var5)
+            + " after="
+            + TracedNaviService.text(var6)
+      );
+      boolean var16 = this.positionScroll.configure(var2, var5, var6, this.positionRestart);
+      CrashTrace.step("ROUTE_TEXT plan end changed=" + var16);
+      this.positionScrollChanged |= var16;
+      this.positionRestart = false;
+      if (var16 && (this.positionScroll.missingGlyphs || this.positionScroll.isFallback())) {
+         Log.w("BAPBridge", "CurrentPosition font coverage=" + !this.positionScroll.missingGlyphs + " oversized-cluster=" + this.positionScroll.isFallback());
+      }
+
+      String var9 = this.positionScroll.current();
+      boolean var10 = false;
+
+      try {
+         this.appConnectorNavi.updateTurnToInfo("", "");
+         this.appConnectorNavi.updateCurrentPositionInfo(var9);
+         var10 = true;
+      } finally {
+         if (!var10) {
+            this.positionScroll.failed(System.currentTimeMillis());
+         }
+      }
+
+      this.lastPositionSent = var9;
+      this.positionScroll.sent(System.currentTimeMillis());
+      this.positionSendFailed = false;
+      this.routeTextPublished = true;
+   }
+
 
     /** Recognise a supplied arrival clock, not a road name containing 'ETA'. */
     private static boolean containsArrivalClock(String text) {
@@ -2187,76 +2157,73 @@ public class BAPBridge {
     private int crConsecutiveSendFailures = 0;
     private volatile int rendererSendFailureSerial;
     private static final int CR_SEND_FAIL_THRESHOLD = 3;
+    /** V4.1 reconstructed startCustomRenderer behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private synchronized boolean startCustomRenderer() {
+      if (this.csRef == null) {
+         return false;
+      } else {
+         try {
+            if (this.rendererClient == null) {
+               this.rendererClient = new RendererServer();
+               this.rendererClient.setStateListener(new RendererServer.StateListener() { public void onRendererStateChanged(String reason) { BAPBridge.this.notifyPresentationStateChanged("renderer-" + reason); } });
+            }
 
-    private synchronized boolean startCustomRenderer() {
-        if (csRef == null) {
+            if (!this.rendererClient.connect()) {
+               Log.w("BAPBridge", "CR: bind failed; renderer pipeline disabled");
+               return false;
+            } else {
+               if (this.customRendererStarted && !this.rendererClient.isFrameReady()) {
+                  this.forceGfxAvailable(false);
+                  this.customRendererStarted = false;
+                  this.rendererPrimed = false;
+                  this.notifyPresentationStateChanged("renderer-presentation-lost");
+               }
+
+               if (this.customRendererStarted) {
+                  return true;
+               } else if (!this.rendererClient.isReady()) {
+                  return false;
+               } else if (!this.refreshRendererViewport()) {
+                  return false;
+               } else {
+                  if (!this.rendererPrimed) {
+                     this.lastCrLaneGuidance = null;
+                     this.lastCrIcon = -1;
+                     this.lastCrDirection = -99;
+                     this.lastCrExitAngle = -9999;
+                     this.lastCrDrivingSide = -1;
+                     this.lastCrVer = -1;
+                     this.rgiLastContext = -1;
+                     this.resetRgiGlassCache();
+                     boolean var1 = this.rendererClient.sendManeuver(1, 0, 0, 0, null, 0, 0, 1);
+                     this.noteRendererSendResult(var1);
+                     this.rendererPrimed = var1;
+                     if (!var1) {
+                        return false;
+                     }
+                  }
+
+                  if (!this.rendererClient.isFrameReady()) {
+                     return false;
+                  } else {
+                     this.forceClusterRouteInfoState(true);
+                     this.forceGfxAvailable(true);
+                     this.customRendererStarted = true;
+                     Log.i("BAPBridge", "CR: started");
+                     this.notifyPresentationStateChanged("renderer-presentation-ready");
+                     return true;
+                  }
+               }
+            }
+         } catch (Throwable var2) {
+            Log.w("BAPBridge", "CR start failed: " + var2.getClass().getName() + ": " + var2.getMessage());
             return false;
-        }
-        try {
-            /* Bind our TCP server (idempotent; listen socket persists across route stop/start
-             * within a session).  The ALWAYS-ON maneuver_render service connects to it via its
-             * own reconnect loop — we never launch or kill the process. */
-            if (rendererClient == null) {
-                rendererClient = new RendererServer();
-                rendererClient.setStateListener(new RendererServer.StateListener() {
-                    public void onRendererStateChanged(String reason) {
-                        notifyPresentationStateChanged("renderer-" + reason);
-                    }
-                });
-            }
-            if (!rendererClient.connect()) {
-                Log.w(TAG, "CR: bind failed; renderer pipeline disabled");
-                return false;
-            }
+         }
+      }
+   }
 
-            /* If the current peer vanished/reconnected, withdraw the old presentation before
-             * priming the replacement. All calls remain on RouteGuidance's worker/update path. */
-            if (customRendererStarted && !rendererClient.isFrameReady()) {
-                forceGfxAvailable(false);
-                customRendererStarted = false;
-                rendererPrimed = false;
-                notifyPresentationStateChanged("renderer-presentation-lost");
-            }
-            if (customRendererStarted) return true;
-            if (!rendererClient.isReady()) return false;
-            if (!refreshRendererViewport()) return false;
-
-            /* Paint a deterministic frame, but do not expose displayable 98 until the peer
-             * acknowledges eglSwapBuffers with FRAME_READY. */
-            if (!rendererPrimed) {
-                lastCrLaneGuidance = null;
-                lastCrIcon = -1;
-                lastCrDirection = -99;
-                lastCrExitAngle = -9999;
-                lastCrDrivingSide = -1;
-                lastCrVer = -1;
-                boolean sent = rendererClient.sendManeuver(
-                    RendererMapper.ICON_APPROACH, 0, 0, 0, null, 0, 0, 1);
-                noteRendererSendResult(sent);
-                rendererPrimed = sent;
-                if (!sent) return false;
-            }
-            if (!rendererClient.isFrameReady()) return false;
-
-            /* BAP route info state for HUD icons.  onStart() also forces this,
-             * but renderer respawn can happen mid-route without onStart(). */
-            forceClusterRouteInfoState(true);
-
-            /* Set gfxAvailable so VC enters MAP mode for LVDS video.
-             * Must be after our window owns displayable 98 (so the encoder
-             * reads our buffer, not whatever native KDK composition lingered
-             * on the cluster before). */
-            forceGfxAvailable(true);
-
-            customRendererStarted = true;
-            Log.i(TAG, "CR: started");
-            notifyPresentationStateChanged("renderer-presentation-ready");
-            return true;
-        } catch (Throwable t) {
-            Log.w(TAG, "CR start failed: " + t.getClass().getName() + ": " + t.getMessage());
-            return false;
-        }
-    }
 
     /**
      * Track renderer-send failures.  When the link to the always-on renderer drops (it was
@@ -2287,134 +2254,216 @@ public class BAPBridge {
         crConsecutiveSendFailures = 0;
         notifyPresentationStateChanged("renderer-send-failures");
     }
+    /** V4.1 reconstructed stopCustomRenderer behavior.
+     * Parameters: boolean. Returns: as declared; void methods update module state.
+     */
+private synchronized void stopCustomRenderer(boolean var1) {
+      this.lowerBarKomo.clear(this.csRef);
 
-    private synchronized void stopCustomRenderer(boolean preserveSurface) {
-        // Surface retention belongs to the fade-out, not the lower-bar data.
-        lowerBarKomo.clear(csRef);
-        try {
-            /* Stop feeding, but preserve the final surface while connected: VC controls
-             * its disappearance via Fct44. A route end must not clear pixels during fade-out.
-             * The always-on renderer/link is reused and re-primed on the next route. */
-            lastCrLaneGuidance = null;
-            if (rendererClient != null && !preserveSurface) rendererClient.sendClear();
-            forceGfxAvailable(false);
-            customRendererStarted = false;
-            rendererPrimed = false;
-            Log.i(TAG, "CR: stopped (preserveSurface=" + preserveSurface + ")");
-        } catch (Throwable t) {
-            Log.w(TAG, "CR stop failed: " + t.getClass().getName() + ": " + t.getMessage());
-        }
-    }
+      try {
+         this.lastCrLaneGuidance = null;
+         if (this.rendererClient != null && !var1) {
+            this.rendererClient.sendClear();
+            this.resetRgiGlassCache();
+         }
 
-    /** Refresh the screen-space overlay without changing the maneuver or blink state. */
-    public boolean refreshRendererViewport() {
-        if (rendererClient == null || !rendererClient.isReady()) return true;
-        int[] area = com.luka.carplay.cluster.ClusterLayerController.maneuverViewport();
-        // A cached viewport is not a new successful write. Do not let this
-        // frequent no-op reset the maneuver/bargraph transport failure count.
-        return rendererClient.sendVisibleArea(area[0], area[1], area[2], area[3]);
-    }
+         this.forceGfxAvailable(false);
+         this.customRendererStarted = false;
+         this.rendererPrimed = false;
+         Log.i("BAPBridge", "CR: stopped (preserveSurface=" + var1 + ")");
+      } catch (Throwable var3) {
+         Log.w("BAPBridge", "CR stop failed: " + var3.getClass().getName() + ": " + var3.getMessage());
+      }
+   }
 
-    /** Send only changed maneuver geometry; viewport changes use their own command. */
-    private synchronized boolean updateRendererIfChanged(RouteGuidance.State s, int bargraphDenominatorM) {
-        if (rendererClient == null || !customRendererStarted) return false;
+    /** V4.1 reconstructed refreshRendererViewport behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+public boolean refreshRendererViewport() {
+      if (this.rendererClient != null && this.rendererClient.isReady()) {
+         this.publishRgiContextIfChanged();
+         int[] var1 = ClusterLayerController.maneuverViewport();
+         return this.rendererClient.sendVisibleArea(var1[0], var1[1], var1[2], var1[3]);
+      } else {
+         return true;
+      }
+   }
 
-        try {
-            int firstIdx = primaryManeuverIndex(s);
-            // The native list contains only cached, typed current slots. The
-            // independent optional count may remain zero after a route reset.
-            // A missing/empty list and route shutdown are handled by the caller.
-            if (firstIdx < 0) return false;
-            int[] bap = mapManeuver(s, firstIdx);
-            RendererMapper.Mapping mapped = ManeuverDistancePolicy.map(showRealManeuver, bap,
-                s.mDrivingSide[firstIdx], s.mType[firstIdx], s.mTurnAngle[firstIdx],
-                anglePresent(s, firstIdx), s.mJunctionAngles[firstIdx]);
-            String diagnostic = s.routeGeneration + "/" + firstIdx + "/" + s.mVer[firstIdx]
-                + "/" + s.maneuverCount + "/" + s.mType[firstIdx] + "/"
-                + s.mJunctionType[firstIdx] + "/" + showRealManeuver + "/" + mapped.icon;
-            if (!diagnostic.equals(lastManeuverMappingDiagnostic)) {
-                lastManeuverMappingDiagnostic = diagnostic;
-                Log.i(TAG, "RGI_MAPPING slot=" + firstIdx + " version=" + s.mVer[firstIdx]
-                    + " count=" + s.maneuverCount + " type=" + s.mType[firstIdx]
-                    + " junction=" + s.mJunctionType[firstIdx]
-                    + " distance_m=" + s.distManeuverM + " real=" + showRealManeuver
-                    + " bap_main=" + bap[0] + " renderer_icon=" + mapped.icon);
+    /** V4.1 reconstructed updateRendererIfChanged behavior.
+     * Parameters: RouteGuidance.State,int. Returns: as declared; void methods update module state.
+     */
+private synchronized boolean updateRendererIfChanged(RouteGuidance.State var1, int var2) {
+      if (this.rendererClient != null && this.customRendererStarted) {
+         try {
+            int var3 = primaryManeuverIndex(var1);
+            if (var3 < 0) {
+               return false;
+            } else {
+               int[] var4 = mapManeuver(var1, var3);
+               RendererMapper.Mapping var5 = ManeuverDistancePolicy.map(
+                  this.rendererRealManeuver,
+                  var4,
+                  var1.mDrivingSide[var3],
+                  var1.mType[var3],
+                  var1.mTurnAngle[var3],
+                  anglePresent(var1, var3),
+                  var1.mJunctionAngles[var3]
+               );
+               String var6 = var1.routeGeneration
+                  + "/"
+                  + var3
+                  + "/"
+                  + var1.mVer[var3]
+                  + "/"
+                  + var1.maneuverCount
+                  + "/"
+                  + var1.mType[var3]
+                  + "/"
+                  + var1.mJunctionType[var3]
+                  + "/"
+                  + this.rendererRealManeuver
+                  + "/"
+                  + var5.icon;
+               if (!var6.equals(this.lastManeuverMappingDiagnostic)) {
+                  this.lastManeuverMappingDiagnostic = var6;
+                  Log.i(
+                     "BAPBridge",
+                     "RGI_MAPPING slot="
+                        + var3
+                        + " version="
+                        + var1.mVer[var3]
+                        + " count="
+                        + var1.maneuverCount
+                        + " type="
+                        + var1.mType[var3]
+                        + " junction="
+                        + var1.mJunctionType[var3]
+                        + " distance_m="
+                        + var1.distManeuverM
+                        + " real="
+                        + this.rendererRealManeuver
+                        + " bap_main="
+                        + var4[0]
+                        + " renderer_icon="
+                        + var5.icon
+                  );
+               }
+
+               String var7 = "type="
+                  + var1.mType[var3]
+                  + " junction="
+                  + var1.mJunctionType[var3]
+                  + " exit_angle="
+                  + var1.mExitAngle[var3]
+                  + " roads="
+                  + angleList(var1.mJunctionAngles[var3])
+                  + " side="
+                  + var1.mDrivingSide[var3];
+               if (!var7.equals(this.lastManeuverRaw)) {
+                  this.lastManeuverRaw = var7;
+                  Log.w(
+                     "BAPBridge",
+                     "RGI_MANEUVER_RAW "
+                        + var7
+                        + " step_m="
+                        + var1.mDistance[var3]
+                        + " dist_m="
+                        + var1.distManeuverM
+                        + " real="
+                        + this.rendererRealManeuver
+                        + " thr_m="
+                        + this.rendererRealThresholdM
+                        + " icon="
+                        + var5.icon
+                        + " exit_half="
+                        + var5.exitAngle
+                        + " snap="
+                        + var5.snapToRoad
+                  );
+               }
+
+               int var8 = var5.icon;
+               int var9 = var5.direction;
+               int var10 = var5.exitAngle;
+               int var11 = var5.drivingSide;
+               int[] var12 = var5.junctionAngles;
+               int var13 = var1.mVer[var3];
+               boolean var14 = var8 == this.lastCrIcon
+                  && var9 == this.lastCrDirection
+                  && var10 == this.lastCrExitAngle
+                  && var11 == this.lastCrDrivingSide
+                  && var5.snapToRoad == this.lastCrSnapToRoad
+                  && sameIntArray(var12, this.lastCrJunctionAngles);
+               if (!var14 || var8 != 7 && (var3 != this.lastCrIdx || var13 != this.lastCrVer || var1.routeGeneration != this.lastCrRouteGeneration)) {
+                  int var15 = 0;
+                  byte var16 = 0;
+                  int var17 = var1.distManeuverM;
+                  if (var2 > 0 && var17 > 0 && var17 <= var2) {
+                     int var18 = var17 * 100 / var2;
+                     if (var18 < 0) {
+                        var18 = 0;
+                     }
+
+                     if (var18 > 100) {
+                        var18 = 100;
+                     }
+
+                     var15 = var18 * 16 / 100;
+                     var16 = 1;
+                  }
+
+                  int var24 = var16 > 0 ? 1 : 0;
+                  if (var16 > 0 && var17 * 100 / var2 < 20) {
+                     synchronized (this.distanceToManeuverLock) {
+                        if (this.hasLastDistM && this.lastDistM == var17 && this.lastBarOn && (this.lastProgressState == 2 || this.lastProgressState == 3)) {
+                           var24 = this.lastProgressState;
+                           var15 = this.lastBar * 16 / 100;
+                        }
+                     }
+                  }
+
+                  byte var25 = 1;
+                  boolean var20 = var8 == this.lastCrIcon
+                     && var9 == this.lastCrDirection
+                     && var10 == this.lastCrExitAngle
+                     && var11 == this.lastCrDrivingSide
+                     && var5.snapToRoad == this.lastCrSnapToRoad
+                     && var3 == this.lastCrIdx
+                     && var13 == this.lastCrVer
+                     && var1.routeGeneration == this.lastCrRouteGeneration;
+                  boolean var21 = this.rendererClient
+                     .sendBapProgressManeuver(var8, var9, var10, var11, var12, var15, var16, var25, var20, var5.snapToRoad, var24);
+                  if (var21) {
+                     this.startupFramePending = false;
+                     this.lastCrIcon = var8;
+                     this.lastCrDirection = var9;
+                     this.lastCrExitAngle = var10;
+                     this.lastCrDrivingSide = var11;
+                     this.lastCrVer = var13;
+                     this.lastCrRouteGeneration = var1.routeGeneration;
+                     this.lastCrIdx = var3;
+                     this.lastCrJunctionAngles = var12;
+                     this.lastCrSnapToRoad = var5.snapToRoad;
+                     this.rendererManeuverPending = false;
+                  }
+
+                  this.noteRendererSendResult(var21);
+                  return var21;
+               } else {
+                  this.rendererManeuverPending = false;
+                  return false;
+               }
             }
-            int icon = mapped.icon;
-            int direction = mapped.direction;
-            int exitAngle = mapped.exitAngle;
-            int drivingSide = mapped.drivingSide;
-            int[] junctionAngles = mapped.junctionAngles;
-            int ver = s.mVer[firstIdx];
-            boolean sameGeometry = icon == lastCrIcon && direction == lastCrDirection
-                && exitAngle == lastCrExitAngle && drivingSide == lastCrDrivingSide
-                && mapped.snapToRoad == lastCrSnapToRoad
-                && sameIntArray(junctionAngles, lastCrJunctionAngles);
-            if (sameGeometry && (icon == RendererMapper.ICON_ARRIVED
-                    || (firstIdx == lastCrIdx && ver == lastCrVer
-                        && s.routeGeneration == lastCrRouteGeneration))) {
-                rendererManeuverPending = false;
-                return false;
-            }
-
-            /* Remaining distance becomes the arrow's 0..16 progress input.
-             * In the blink zone preserve the last phase already emitted to HUD. */
-            int remainingLevel = 0;
-            int progressMode = 0;
-            int distM = s.distManeuverM;
-            if (bargraphDenominatorM > 0 && distM > 0 && distM <= bargraphDenominatorM) {
-                int pct = (distM * 100) / bargraphDenominatorM;
-                if (pct < 0) pct = 0;
-                if (pct > 100) pct = 100;
-                remainingLevel = (pct * 16) / 100;
-                progressMode = 1;
-            }
-
-            int progressState=progressMode>0 ? RendererServer.PROGRESS_FILL : RendererServer.PROGRESS_OFF;
-            if(progressMode>0 && (distM*100)/bargraphDenominatorM < BARGRAPH_BLINK_PERCENT) {
-                synchronized(distanceToManeuverLock) {
-                    if(hasLastDistM && lastDistM==distM && lastBarOn
-                            && (lastProgressState==RendererServer.PROGRESS_BLINK_LOW
-                                || lastProgressState==RendererServer.PROGRESS_BLINK_HIGH)) {
-                        progressState=lastProgressState;
-                        remainingLevel=(lastBar*16)/100;
-                    }
-                }
-            }
-
-            int perspective = 1;  /* always 3D — 2D/3D switch disabled for now */
-
-            boolean roadsOnly = icon == lastCrIcon && direction == lastCrDirection
-                && exitAngle == lastCrExitAngle && drivingSide == lastCrDrivingSide
-                && mapped.snapToRoad == lastCrSnapToRoad
-                && firstIdx == lastCrIdx && ver == lastCrVer
-                && s.routeGeneration == lastCrRouteGeneration;
-            boolean ok = rendererClient.sendBapProgressManeuver(icon, direction, exitAngle,
-                drivingSide, junctionAngles, remainingLevel, progressMode,
-                perspective, roadsOnly, mapped.snapToRoad,
-                progressState);
-            // Failed enqueue must remain eligible for retry with the same input.
-            if (ok) {
-                startupFramePending = false;
-                lastCrIcon = icon;
-                lastCrDirection = direction;
-                lastCrExitAngle = exitAngle;
-                lastCrDrivingSide = drivingSide;
-                lastCrVer = ver;
-                lastCrRouteGeneration = s.routeGeneration;
-                lastCrIdx = firstIdx;
-                lastCrJunctionAngles = junctionAngles;
-                lastCrSnapToRoad = mapped.snapToRoad;
-                rendererManeuverPending = false;
-            }
-            noteRendererSendResult(ok);
-            return ok;
-        } catch (Throwable e) {
-            Log.w(TAG, "CR update failed: " + e.getClass().getName() + ": " + e.getMessage());
-            noteRendererSendResult(false);
+         } catch (Throwable var23) {
+            Log.w("BAPBridge", "CR update failed: " + var23.getClass().getName() + ": " + var23.getMessage());
+            this.noteRendererSendResult(false);
             return false;
-        }
-    }
+         }
+      } else {
+         return false;
+      }
+   }
+
 
     /**
      * Update arrow progress on distance-only updates, without a maneuver push.
@@ -2512,26 +2561,23 @@ public class BAPBridge {
         }
         return 0;
     }
-
-    /**
-     * Convert UTC epoch millis to HU local epoch millis.  The JVM default TZ on
-     * MHI2Q is UTC, so TimeZone.getDefault() cannot be used; instead
-     * IFrameworkAccess.convertUTCTimeToLocalTime() adds the HU's
-     * utcOffsetMilliseconds (timezone + DST from the UTCOffset DSI callback).
-     * Without a framework the input is returned unchanged (UTC).
+    /** V4.1 reconstructed convertUtcToLocalMs behavior.
+     * Parameters: long. Returns: as declared; void methods update module state.
      */
-    private static long convertUtcToLocalMs(long utcMs) {
-        try {
-            IFrameworkAccess fw = CarPlayHook.getFrameworkAccess();
-            if (fw != null) {
-                return fw.convertUTCTimeToLocalTime(utcMs);
-            }
-        } catch (Throwable t) {
-            preferenceFallback(2, "timezone");
-        }
-        preferenceFallback(2, "timezone");
-        return utcMs;
-    }
+static long convertUtcToLocalMs(long var0) {
+      try {
+         IFrameworkAccess var2 = CarPlayHook.getFrameworkAccess();
+         if (var2 != null) {
+            return var2.convertUTCTimeToLocalTime(var0);
+         }
+      } catch (Throwable var3) {
+         preferenceFallback(2, "timezone");
+      }
+
+      preferenceFallback(2, "timezone");
+      return var0;
+   }
+
 
     /**
      * Send ExitView with toggling variant to force AppConnectorNavi to always
@@ -2697,4 +2743,348 @@ public class BAPBridge {
         }
         return denominator;
     }
+
+
+   private boolean rendererRealManeuver = false;
+   private boolean lastAlwaysShowNext;
+   private boolean previewModeLogged;
+
+   private int rendererRealThresholdM = 0;
+
+   private String lastManeuverRaw = "";
+
+   private boolean oemManeuverSuppressed = false;
+
+   private boolean oemSuppressGateLogged = false;
+
+   private int rgiLastDistMan = Integer.MIN_VALUE;
+
+   private int rgiLastDistDest = Integer.MIN_VALUE;
+
+   private int rgiLastEta = Integer.MIN_VALUE;
+
+   private long rgiLastTimeRem = Long.MIN_VALUE;
+
+   private int rgiLastContext = -1;
+
+   private String rgiLastAction = null;
+
+   private String rgiLastStripRoad = null;
+
+   private int rgiLastStripKey = Integer.MIN_VALUE;
+
+   private int rgiStripIcon;
+
+   private int rgiStripDirection;
+
+   private int rgiStripAngle;
+
+   private int rgiStripValid;
+
+   private static final String P_STRAIGHT = "直行";
+
+   private static final String P_LEFT = "左转";
+
+   private static final String P_RIGHT = "右转";
+
+   private static final String P_BEAR_LEFT = "向左前方行驶";
+
+   private static final String P_BEAR_RIGHT = "向右前方行驶";
+
+   private static final String P_SHARP_LEFT = "向左后方行驶";
+
+   private static final String P_SHARP_RIGHT = "向右后方行驶";
+
+   private static final String P_UTURN = "掉头";
+
+   private static final String P_MERGE_LEFT = "向左汇入";
+
+   private static final String P_MERGE_RIGHT = "向右汇入";
+
+   private static final String P_EXIT_LEFT = "靠左驶出";
+
+   private static final String P_EXIT_RIGHT = "靠右驶出";
+
+   private static final String P_ROUNDABOUT = "进入环岛";
+
+   private static final String P_ROUNDABOUT_EXIT = "驶出环岛";
+
+   private static final String P_ARRIVED = "到达目的地";
+
+   private static final String P_LANE_LEFT = "向左变道";
+
+   private static final String P_LANE_RIGHT = "向右变道";
+
+    /** V4.1 reconstructed computeOemManeuverSuppressed behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private void computeOemManeuverSuppressed() {
+      String var1 = StateFile.get("rgi", "mode", "off");
+      boolean var2 = "hide".equals(StateFile.get("rgi", "kdk_window", "show"));
+      boolean var3 = var1.startsWith("pack_");
+      boolean var4 = ClusterLayerController.isGlassLayout();
+      this.oemManeuverSuppressed = var4 || var2;
+      this.oemSuppressGateLogged = false;
+      ClusterLayerController.setKdkIndependent(this.oemManeuverSuppressed);
+      ClusterLayerController.setCustomRgiPack(var3);
+      Log.w(
+         "BAPBridge",
+         "OEM maneuver popup "
+            + (this.oemManeuverSuppressed ? "SUPPRESSED" : "shown")
+            + " (rgi_mode="
+            + var1
+            + ", kdk_window="
+            + (var2 ? "hide" : "show")
+            + ", customPack="
+            + var3
+            + ", glass="
+            + var4
+            + ")"
+      );
+   }
+
+
+    /** V4.1 reconstructed angleList behavior.
+     * Parameters: int[]. Returns: as declared; void methods update module state.
+     */
+private static String angleList(int[] var0) {
+      if (var0 != null && var0.length != 0) {
+         StringBuffer var1 = new StringBuffer();
+
+         for (int var2 = 0; var2 < var0.length; var2++) {
+            if (var2 > 0) {
+               var1.append(',');
+            }
+
+            var1.append(var0[var2]);
+         }
+
+         return var1.toString();
+      } else {
+         return "-";
+      }
+   }
+
+
+    /** V4.1 reconstructed resetRgiGlassCache behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private void resetRgiGlassCache() {
+      this.rgiLastAction = null;
+      this.rgiLastStripRoad = null;
+      this.rgiLastStripKey = Integer.MIN_VALUE;
+   }
+
+
+    /** V4.1 reconstructed publishRgiCardFields behavior.
+     * Parameters: RouteGuidance.State. Returns: as declared; void methods update module state.
+     */
+private synchronized void publishRgiCardFields(RouteGuidance.State var1) {
+      if (this.rendererClient != null && this.rendererClient.isConnected()) {
+         int var2 = rgiContext();
+         int var3 = -2147483647;
+         if (ClusterLayerController.isGlassLayout()) {
+            String[] var4 = new String[2];
+            int[] var5 = new int[4];
+            computeGlassCard(var1, var4, var5);
+            this.publishRgiText(3, var4[0], true);
+            this.publishRgiText(4, var4[1], false);
+            this.rgiStripIcon = var5[0];
+            this.rgiStripDirection = var5[1];
+            this.rgiStripAngle = var5[2];
+            this.rgiStripValid = var5[3];
+            var3 = var5[3] << 30 ^ var5[0] << 24 ^ (var5[1] & 0xFF) << 16 ^ var5[2] & 65535;
+         }
+
+         if (var1.distManeuverM != this.rgiLastDistMan
+            || var1.distDestM != this.rgiLastDistDest
+            || var1.etaSeconds != this.rgiLastEta
+            || var1.timeRemainingSeconds != this.rgiLastTimeRem
+            || var2 != this.rgiLastContext
+            || var3 != this.rgiLastStripKey) {
+            boolean var6 = RgiCardFields.publish(
+               this.rendererClient,
+               var1.distManeuverM,
+               var1.distDestM,
+               cardEtaLocalSeconds(var1.etaSeconds),
+               var1.timeRemainingSeconds,
+               var2,
+               this.rgiStripValid != 0,
+               this.rgiStripIcon,
+               this.rgiStripDirection,
+               this.rgiStripAngle
+            );
+            if (var6) {
+               this.rgiLastDistMan = var1.distManeuverM;
+               this.rgiLastDistDest = var1.distDestM;
+               this.rgiLastEta = var1.etaSeconds;
+               this.rgiLastTimeRem = var1.timeRemainingSeconds;
+               this.rgiLastContext = var2;
+               this.rgiLastStripKey = var3;
+            }
+         }
+      }
+   }
+
+
+    /** V4.1 reconstructed publishRgiText behavior.
+     * Parameters: int,String,boolean. Returns: as declared; void methods update module state.
+     */
+private void publishRgiText(int var1, String var2, boolean var3) {
+      String var4 = var3 ? this.rgiLastAction : this.rgiLastStripRoad;
+      if (!var2.equals(var4)) {
+         if (this.rendererClient.sendRgiText(var1, var2)) {
+            if (var3) {
+               this.rgiLastAction = var2;
+            } else {
+               this.rgiLastStripRoad = var2;
+            }
+         }
+      }
+   }
+
+
+    /** V4.1 reconstructed computeGlassCard behavior.
+     * Parameters: RouteGuidance.State,String[],int[]. Returns: as declared; void methods update module state.
+     */
+private static void computeGlassCard(RouteGuidance.State var0, String[] var1, int[] var2) {
+      var1[0] = "";
+      var1[1] = "";
+      var2[0] = var2[1] = var2[2] = var2[3] = 0;
+      int var3 = primaryManeuverIndex(var0);
+      if (var3 >= 0) {
+         RendererMapper.Mapping var4 = glassMapping(var0, var3);
+         String var5 = var0.mName != null && var3 < var0.mName.length ? normalizeRouteText(var0.mName[var3]) : "";
+         var1[0] = var5.length() > 0 ? var5 : maneuverPhrase(var4);
+         String var6 = glassRoad(var0, var3);
+         RendererMapper.Mapping var7 = var4;
+         if (var6.length() == 0) {
+            int[] var8 = getManeuverIndexList(var0);
+            if (var8 != null && var8.length > 1) {
+               int var9 = var8[1];
+               if (var9 >= 0 && var9 < var0.mType.length && ManeuverMapper.isValidType(var0.mType[var9])) {
+                  var6 = glassRoad(var0, var9);
+                  var7 = glassMapping(var0, var9);
+               }
+            }
+         }
+
+         var1[1] = var6;
+         if (var6.length() > 0 && var7.icon != 0) {
+            var2[0] = var7.icon;
+            var2[1] = var7.direction;
+            var2[2] = var7.exitAngle / 2;
+            var2[3] = 1;
+         }
+      }
+   }
+
+
+    /** V4.1 reconstructed glassRoad behavior.
+     * Parameters: RouteGuidance.State,int. Returns: as declared; void methods update module state.
+     */
+private static String glassRoad(RouteGuidance.State var0, int var1) {
+      return var0.mAfterRoad != null && var1 < var0.mAfterRoad.length ? normalizeRouteText(keepLastColonPart(var0.mAfterRoad[var1])) : "";
+   }
+
+
+    /** V4.1 reconstructed glassMapping behavior.
+     * Parameters: RouteGuidance.State,int. Returns: as declared; void methods update module state.
+     */
+private static RendererMapper.Mapping glassMapping(RouteGuidance.State var0, int var1) {
+      int[] var2 = mapManeuver(var0, var1);
+      return RendererMapper.map(
+         var2[0], var2[1], var0.mDrivingSide[var1], var0.mType[var1], var0.mTurnAngle[var1], anglePresent(var0, var1), var0.mJunctionAngles[var1]
+      );
+   }
+
+
+    /** V4.1 reconstructed maneuverPhrase behavior.
+     * Parameters: RendererMapper.Mapping. Returns: as declared; void methods update module state.
+     */
+static String maneuverPhrase(RendererMapper.Mapping var0) {
+      if (var0 == null) {
+         return "";
+      } else {
+         int var1 = var0.exitAngle / 2;
+         int var2 = var1 < 0 ? -var1 : var1;
+         switch (var0.icon) {
+            case 1:
+               return "直行";
+            case 2:
+               if (var2 <= 22) {
+                  return "直行";
+               } else if (var2 <= 67) {
+                  return var1 < 0 ? "向左前方行驶" : "向右前方行驶";
+               } else {
+                  if (var2 <= 157) {
+                     return var1 < 0 ? "左转" : "右转";
+                  }
+
+                  return var1 < 0 ? "向左后方行驶" : "向右后方行驶";
+               }
+            case 3:
+               return "掉头";
+            case 4:
+               return var0.direction < 0 ? "向左汇入" : "向右汇入";
+            case 5:
+               return var0.direction < 0 ? "靠左驶出" : "靠右驶出";
+            case 6:
+               return "进入环岛";
+            case 7:
+               return "到达目的地";
+            case 8:
+               return var0.direction < 0 ? "向左变道" : "向右变道";
+            case 9:
+               return "驶出环岛";
+            default:
+               return "";
+         }
+      }
+   }
+
+
+    /** V4.1 reconstructed publishRgiContextIfChanged behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private synchronized void publishRgiContextIfChanged() {
+      if (this.rendererClient != null && this.rendererClient.isConnected()) {
+         int var1 = rgiContext();
+         if (var1 != this.rgiLastContext) {
+            if (RgiCardFields.publish(
+               this.rendererClient,
+               this.rgiLastDistMan,
+               this.rgiLastDistDest,
+               cardEtaLocalSeconds(this.rgiLastEta),
+               this.rgiLastTimeRem,
+               var1,
+               this.rgiStripValid != 0,
+               this.rgiStripIcon,
+               this.rgiStripDirection,
+               this.rgiStripAngle
+            )) {
+               this.rgiLastContext = var1;
+            }
+         }
+      }
+   }
+
+
+    /** V4.1 reconstructed cardEtaLocalSeconds behavior.
+     * Parameters: int. Returns: as declared; void methods update module state.
+     */
+private static long cardEtaLocalSeconds(int var0) {
+      return var0 < 0 ? -1L : convertUtcToLocalMs(var0 * 1000L) / 1000L;
+   }
+
+
+    /** V4.1 reconstructed rgiContext behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private static int rgiContext() {
+      boolean var0 = !ScreenModule.isSmallScreenViewArea();
+      boolean var1 = ClusterStateController.isSportLayout();
+      return RgiCardFields.context(var1, var0, false, false);
+   }
+
 }

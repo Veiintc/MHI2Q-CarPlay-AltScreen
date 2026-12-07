@@ -8,6 +8,7 @@
  */
 package com.luka.carplay.framework;
 
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.File;
 import java.io.PrintStream;
@@ -185,8 +186,14 @@ public final class Log {
                 rotateFile();
                 f = logFile();
             }
+            if (f != null && fileBytes + bytes > MAX_FILE_BYTES) {
+                resetFileAfterFailure();
+                return;
+            }
             if (f != null) {
-                f.println(line);                        /* /tmp/carplay_hook.log (autoflush) */
+                f.print(line);
+                f.print('\n');
+                f.flush();
                 fileBytes += bytes;
                 if (f.checkError()) resetFileAfterFailure();
             }
@@ -236,13 +243,39 @@ public final class Log {
     }
 
     private static void rotateFiles(File current) {
-        File old = new File(FILE + ".1");
-        if (old.exists()) old.delete();
-        if (current.exists() && (current.length() > MAX_FILE_BYTES || !current.renameTo(old))) {
-            // QNX /tmp is shared memory: atomic rename is unsupported.
-            // Truncate the same path rather than reopening it in append forever.
-            try { new FileOutputStream(FILE, false).close(); }
-            catch (Throwable t) { }
+        if (!current.exists()) return;
+        File old = new File(current.getPath() + ".1");
+        long size = current.length();
+        if (size > MAX_FILE_BYTES) {
+            if (old.length() > MAX_FILE_BYTES) old.delete();
+        } else if ((!old.exists() || old.delete()) && current.renameTo(old)) {
+            return;
+        } else if (!copyPrevious(current, old, size)) {
+            // Keep the current file if the previous segment could not be saved.
+            return;
         }
+        try { new FileOutputStream(current, false).close(); }
+        catch (Throwable ignored) { }
+    }
+
+    // QNX shared-memory files can reject rename even when both paths are writable.
+    private static boolean copyPrevious(File current, File old, long size) {
+        try {
+            FileInputStream in = new FileInputStream(current);
+            try {
+                FileOutputStream out = new FileOutputStream(old, false);
+                try {
+                    byte[] buffer = new byte[4096];
+                    long remaining = size;
+                    while (remaining > 0L) {
+                        int count = in.read(buffer, 0, (int)Math.min(buffer.length, remaining));
+                        if (count <= 0) return false;
+                        out.write(buffer, 0, count);
+                        remaining -= count;
+                    }
+                } finally { out.close(); }
+            } finally { in.close(); }
+            return old.length() == size;
+        } catch (Throwable ignored) { return false; }
     }
 }

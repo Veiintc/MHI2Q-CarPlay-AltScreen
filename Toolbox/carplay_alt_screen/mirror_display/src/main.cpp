@@ -1,8 +1,10 @@
 #include "private111_direct_source.h"
 #include "cluster_video_display.h"
 #include "startup_logo.h"
+#include "placement_veil.h"
 #include "state_snapshot.h"
 #include "bounded_output.h"
+#include "alt_config.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -368,10 +370,11 @@ static OemMapPlacement load_session_map_placement() {
     char line[256];
     int small_dx = 0, small_dy = 0;
     bool have_view = false, have_layout = false;
-    bool have_dx = false, have_dy = false;
+    bool have_dx = false, have_dy = false, eof = false;
 
     while (fgets(line, sizeof(line), f)) {
         strip_eol(line);
+        if (line[0]) eof = !strcmp(line, "eof=1");
         if (state_kv_text(line, "view", p.view, sizeof(p.view)))
             have_view = true;
         else if (state_kv_text(line, "layout_name", p.layout, sizeof(p.layout)))
@@ -383,7 +386,7 @@ static OemMapPlacement load_session_map_placement() {
     }
     fclose(f);
 
-    p.state_complete = have_view && have_layout;
+    p.state_complete = have_view && have_layout && eof;
     if (!p.state_complete)
         return p;
     if (!strstr(p.layout, "LayoutMIB2HighB9") &&
@@ -442,91 +445,130 @@ static bool same_map_placement(const OemMapPlacement &a,
  * black.  A view change that keeps the offset (Classic FULL<->SMALL) never
  * veils.
  */
-static const unsigned long long kVeilMinHoldUs = 150000ULL;
-static const unsigned long long kVeilMaxHoldUs = 450000ULL;
-static const unsigned long long kVeilFadeUs = 150000ULL;
-static const unsigned kVeilMinFrames = 2u;
-
-/* Without new frames the fade advances on the last texture at ~60 Hz. */
-static const unsigned long long kVeilIdleRedrawUs = 16000ULL;
-
 struct PlacementVeil {
+    PlacementVeilClock clock;
+    OemMapPlacement target;
     bool active;
-    bool fading;
-    unsigned long long start_us;
-    unsigned long long fade_start_us;
     unsigned long long last_present_us;
-    unsigned frames;
 };
 static PlacementVeil g_veil;
+static OemMapPlacement g_placement;
+static bool g_have_placement;
+static uint32_t g_veil_writer, g_veil_generation, g_veil_frames;
+static bool g_press_cooldown;
+static unsigned long long g_last_press_us;
 
-static void begin_placement_veil(ClusterVideoDisplay &display,
-                                 const char *reason,
-                                 const OemMapPlacement &from,
-                                 const OemMapPlacement &to) {
-    const bool restarted = g_veil.active;
-    g_veil.active = true;
-    g_veil.fading = false;
-    g_veil.start_us = monotonic_us();
-    g_veil.fade_start_us = 0;
-    g_veil.last_present_us = g_veil.start_us;
-    g_veil.frames = 0;
-    const bool black = display.present_faded(0.0f);
-    fprintf(stderr,
-            "direct111: PHASE=OEM_MAP_VEIL_BEGIN reason=%s view=%s layout=%s "
-            "renderer_offset=%d,%d->%d,%d restarted=%d black_presented=%d "
-            "min_hold_ms=%llu max_hold_ms=%llu fade_ms=%llu min_frames=%u\n",
-            reason ? reason : "poll", to.view, to.layout,
-            from.dx, from.dy, to.dx, to.dy, restarted ? 1 : 0, black ? 1 : 0,
-            kVeilMinHoldUs / 1000ULL, kVeilMaxHoldUs / 1000ULL,
-            kVeilFadeUs / 1000ULL, kVeilMinFrames);
+/* Return FULL=0, SMALL=1, otherwise -1 for placement p. No state is modified. */
+static int veil_view_index(const OemMapPlacement &p) {
+    if (!p.recognized) return -1;
+    if (!strcmp(p.view, "FULL")) return 0;
+    return !strcmp(p.view, "SMALL") ? 1 : -1;
 }
 
-/* frame == 0 is an idle poll.  Returns false only when presenting failed. */
-static bool present_through_veil(ClusterVideoDisplay &display,
-                                 const VideoFrame *frame) {
-    if (!g_veil.active)
-        return frame ? display.present_frame(*frame) : true;
+/* Begin/retarget a timed transition. display/from supply the current picture;
+ * to supplies the next position and reason labels diagnostics. Returns none. */
+static void begin_placement_veil(ClusterVideoDisplay &display, const char *reason,
+                                 const OemMapPlacement &from, const OemMapPlacement &to) {
+    (void)display;
+    const bool restarted = g_veil.active;
+    veil_begin(g_veil.clock, monotonic_us());
+    g_veil.target = to;
+    g_veil.active = true;
+    fprintf(stderr, "direct111: PHASE=OEM_MAP_VEIL_BEGIN reason=%s view=%s "
+            "renderer_offset=%d,%d->%d,%d restarted=%d fade_out_ms=150 "
+            "min_hold_ms=450 settle_ms=140 max_hold_ms=1500 fade_in_ms=200\n",
+            reason, to.view, from.dx, from.dy, to.dx, to.dy, restarted ? 1 : 0);
+}
 
+/* Read the phone's layout acknowledgment for target p. Parameters: current
+ * consumer identity/frame counters in globals. Returns true once a settled
+ * token belongs to this stream and its frame has reached this consumer.
+ * A missing/foreign token uses the bounded timer fallback; incomplete waits. */
+static bool veil_phone_ready(const OemMapPlacement &p) {
+    const char *path = getenv("ALT111_LAYOUT_TOKEN_FILE");
+    if (!path || !*path) path = "/tmp/altscreen-layout.state";
+    FILE *f = fopen(path, "r");
+    if (!f) return true;
+    uint32_t pid = 0, generation = 0, frames = 0;
+    int managed = 0, view = -1, settled = 0;
+    bool eof = false;
+    char line[192];
+    while (fgets(line, sizeof(line), f)) {
+        strip_eol(line);
+        if (!line[0]) continue;
+        eof = !strcmp(line, "eof=1");
+        unsigned value;
+        if (sscanf(line, "pid=%u", &value) == 1) pid = value;
+        else if (sscanf(line, "generation=%u", &value) == 1) generation = value;
+        else if (sscanf(line, "frame_count=%u", &value) == 1) frames = value;
+        else if (state_kv_int(line, "managed", &managed)) { }
+        else if (state_kv_int(line, "view", &view)) { }
+        else (void)state_kv_int(line, "settled", &settled);
+    }
+    fclose(f);
+    if (!eof) return false;
+    if (!managed || pid != g_veil_writer || generation != g_veil_generation) return true;
+    return view == veil_view_index(p) && settled && frames <= g_veil_frames;
+}
+
+/* Present frame (or redraw the last texture if NULL) through the Sport veil.
+ * display owns graphics; returns false only when presenting fails. */
+static bool present_through_veil(ClusterVideoDisplay &display, const VideoFrame *frame) {
+    if (!g_veil.active) return frame ? display.present_frame(*frame) : true;
     const unsigned long long now = monotonic_us();
-    const unsigned long long held =
-        now >= g_veil.start_us ? now - g_veil.start_us : kVeilMaxHoldUs;
-    if (frame) ++g_veil.frames;
-    if (!g_veil.fading) {
-        const bool ready = held >= kVeilMinHoldUs &&
-                           g_veil.frames >= kVeilMinFrames;
-        if (ready || held >= kVeilMaxHoldUs) {
-            g_veil.fading = true;
-            g_veil.fade_start_us = now;
-            fprintf(stderr,
-                    "direct111: PHASE=OEM_MAP_VEIL_FADE held_ms=%llu "
-                    "frames=%u timeout=%d\n",
-                    held / 1000ULL, g_veil.frames, ready ? 0 : 1);
-        } else if (!frame) {
-            return true;    /* black is already on screen */
-        }
+    if (!frame && veil_elapsed(now, g_veil.last_present_us) < 16000ULL) return true;
+    float opacity = veil_tick(g_veil.clock, now, frame != NULL,
+                               veil_phone_ready(g_veil.target), veil_view_index(g_veil.target));
+    if (g_veil.clock.apply_destination) {
+        const OemMapPlacement &p = g_veil.target;
+        if (!display.set_destination_rect(p.recognized ? p.dx : 0,
+                                          p.recognized ? p.dy : 0, 1440, 542))
+            display.set_fullscreen_destination();
     }
-
-    float opacity = 0.0f;
-    if (g_veil.fading) {
-        const unsigned long long faded =
-            now >= g_veil.fade_start_us ? now - g_veil.fade_start_us : kVeilFadeUs;
-        if (!frame && faded < kVeilFadeUs &&
-            now >= g_veil.last_present_us &&
-            now - g_veil.last_present_us < kVeilIdleRedrawUs)
-            return true;
-        opacity = faded >= kVeilFadeUs
-                      ? 1.0f : (float)faded / (float)kVeilFadeUs;
-        if (faded >= kVeilFadeUs) {
-            g_veil.active = false;
-            fprintf(stderr,
-                    "direct111: PHASE=OEM_MAP_VEIL_END total_ms=%llu frames=%u\n",
-                    held / 1000ULL, g_veil.frames);
-        }
-    }
+    if (g_veil.clock.burst_capped) g_press_cooldown = true;
+    g_veil.active = g_veil.clock.phase != PlacementVeilClock::OFF;
     g_veil.last_present_us = now;
-    return frame ? display.present_frame_faded(*frame, opacity)
-                 : display.present_faded(opacity);
+    return frame ? display.present_frame_faded(*frame, opacity) : display.present_faded(opacity);
+}
+
+/* Poll Java's early Sport view-key token. Parameters: display for starting the
+ * veil. Returns none; writer/sequence deduplication prevents replay on restart. */
+static void poll_view_press(ClusterVideoDisplay &display) {
+    static bool initialized;
+    static uint32_t last_writer, last_seq;
+    const unsigned long long now = monotonic_us();
+    if (g_press_cooldown && veil_elapsed(now, g_last_press_us) >= 1000000ULL)
+        g_press_cooldown = false;
+    const char *path = getenv("ALT111_VIEW_PRESS_FILE");
+    if (!path || !*path) path = "/tmp/mmi-mirror-view-press";
+    FILE *f = fopen(path, "r");
+    if (!f) { initialized = true; return; }
+    char line[192], view[16] = "", layout[128] = "";
+    uint32_t writer = 0, seq = 0;
+    bool eof = false;
+    while (fgets(line, sizeof(line), f)) {
+        strip_eol(line);
+        if (!line[0]) continue;
+        eof = !strcmp(line, "eof=1");
+        unsigned value;
+        if (sscanf(line, "writer=%u", &value) == 1) writer = value;
+        else if (sscanf(line, "seq=%u", &value) == 1) seq = value;
+        else if (state_kv_text(line, "view", view, sizeof(view))) { }
+        else (void)state_kv_text(line, "layout", layout, sizeof(layout));
+    }
+    fclose(f);
+    if (!eof || !writer || !seq) return;
+    if (!initialized) {
+        initialized = true; last_writer = writer; last_seq = seq; return;
+    }
+    if (writer == last_writer && seq == last_seq) return;
+    last_writer = writer; last_seq = seq; g_last_press_us = now;
+    if (g_press_cooldown || !strstr(layout, "LayoutMIB2HighB9Sport") ||
+        !g_have_placement || !display.first_frame_presented()) return;
+    if (!g_veil.active)
+        begin_placement_veil(display, "view-press", g_placement, g_placement);
+    const int index = !strcmp(view, "FULL") ? 0 : (!strcmp(view, "SMALL") ? 1 : -1);
+    veil_press(g_veil.clock, now, index);
 }
 
 static bool reconcile_oem_map_placement(ClusterVideoDisplay &display,
@@ -565,6 +607,14 @@ static bool reconcile_oem_map_placement(ClusterVideoDisplay &display,
     if (have_previous && same_map_placement(previous, p))
         return false;
 
+    const bool moving = have_previous && (previous.dx != p.dx || previous.dy != p.dy);
+    if ((moving || g_veil.active) && redraw_last_frame && display.first_frame_presented() &&
+        (g_veil.active || !g_press_cooldown)) {
+        begin_placement_veil(display, reason, previous, p);
+        previous = g_placement = p;
+        have_previous = g_have_placement = true;
+        return true;
+    }
     bool applied = false;
     if (!p.recognized) {
         (void)display.set_destination_rect(0, 0, 1440, 542);
@@ -608,8 +658,8 @@ static bool reconcile_oem_map_placement(ClusterVideoDisplay &display,
     const bool offset_changed = have_previous &&
         (previous.dx != p.dx || previous.dy != p.dy);
     const OemMapPlacement from = previous;
-    previous = p;
-    have_previous = true;
+    previous = g_placement = p;
+    have_previous = g_have_placement = true;
 
     /*
      * A layout change must be visible even while the decoded producer is
@@ -619,7 +669,7 @@ static bool reconcile_oem_map_placement(ClusterVideoDisplay &display,
      * active veil owns presentation until it has faded in.
      */
     if (applied && redraw_last_frame && display.first_frame_presented()) {
-        if (offset_changed) {
+        if (offset_changed && !g_press_cooldown) {
             begin_placement_veil(display, reason, from, p);
             return applied;
         }
@@ -1086,8 +1136,8 @@ int main(int argc, char **argv) {
     if (!skip_logo && logo.open()) {
         fprintf(stderr,
                 "direct111: PHASE=STARTUP_LOGO_BEGIN asset=EMBEDDED "
-                "frames=%u fps=%u fade_ms=550 source=Logo.mp4 "
-                "scale=0.70 center=720,227.5 visible_plane=1440x455\n",
+                "frames=%u fps=%u fade_ms=550 source=logo.rgba "
+                "scale=1.00 logo=284x100 position=578,177 visible_plane=1440x455\n",
                 logo.frame_count(), logo.fps());
         const unsigned long long began = monotonic_us();
         bool complete = true;
@@ -1214,16 +1264,24 @@ int main(int argc, char **argv) {
     unsigned long stats_presented_base = display.frame_count();
     unsigned long long stats_start = monotonic_us();
     unsigned long long next_ownership_probe_us = monotonic_us() + 500000ULL;
-    unsigned long long next_layout_probe_us = monotonic_us() + 50000ULL;
+    unsigned long long next_layout_probe_us = monotonic_us() + 20000ULL;
+    struct alt_second_screen_config screen_config;
+    alt_second_screen_load(NULL,&screen_config);
+    const unsigned long long present_interval_us=screen_config.fps>=60?0:1000000ULL/screen_config.fps;
+    unsigned long long next_present_us=0;
+    fprintf(stderr,"direct111: PHASE=SCREEN_CONFIG resolution=%ux%u fps=%u physical=%ux%u window=1440x455\n",
+            screen_config.width,screen_config.height,screen_config.fps,
+            screen_config.physical_width,screen_config.physical_height);
 
     while (!g_stop) {
         const unsigned long long frame_start = monotonic_us();
 
         if (!next_layout_probe_us ||
             (frame_start && frame_start >= next_layout_probe_us)) {
+            poll_view_press(display);
             (void)reconcile_oem_map_placement(
                 display, "hmi-state-change", true);
-            next_layout_probe_us = frame_start + 50000ULL;
+            next_layout_probe_us = frame_start + 20000ULL;
         }
         if (!next_ownership_probe_us ||
             (frame_start && frame_start >= next_ownership_probe_us)) {
@@ -1232,6 +1290,13 @@ int main(int argc, char **argv) {
             next_ownership_probe_us = frame_start + 500000ULL;
         }
 
+        g_veil_writer = source.writer_pid();
+        g_veil_generation = source.generation();
+        g_veil_frames = source.decoded_frames();
+        if(present_interval_us && frame_start<next_present_us){
+            usleep(kNoFramePollUs);
+            continue;
+        }
         if (source.read_frame(&frame)) {
             if (in_stall) {
                 const unsigned long long now = monotonic_us();
@@ -1250,6 +1315,8 @@ int main(int argc, char **argv) {
             in_stall = false;
             stall_start_us = 0;
             ++source_frames;
+            next_present_us=frame_start+present_interval_us;
+            g_veil_frames = source.decoded_frames();
             if (!present_through_veil(display, &frame)) {
                 fprintf(stderr,
                         "direct111: ERROR PHASE=DISPLAY_PRESENT "

@@ -42,6 +42,73 @@ ensure_dirs() {
     done
     return 0
 }
+# BEGIN alts_log_retain
+# alts_log_retain DIR KEEP PREFIX SUFFIX NAME  (same copy in boot_diag, adaptive_diag,
+# console and chain_test_known; tests/test_log_retention.py keeps them identical)
+# Ring retention for an SD log folder (user decision 2026-11-05): NAME, a file or
+# directory just created directly in DIR, becomes the newest entry of DIR.retain
+# and the oldest entries beyond KEEP are deleted.  The car clock stays at 1970, so
+# names do not sort by age; age is the DIR.retain order (a file next to DIR, so
+# DIR holds only logs).  Entries of the family
+# PREFIX*SUFFIX that the list does not name (older versions, other writers) count as
+# older than every listed one, in name order.  Never deletes NAME, anything outside
+# the family, or anything outside DIR.  Prints one LOG_RETAIN summary line.
+alts_log_retain() (
+    rt_dir=$1; rt_keep=$2; rt_pre=$3; rt_suf=$4; rt_name=$5
+    case "$rt_keep" in ''|*[!0-9]*|0) exit 0 ;; esac
+    case "$rt_name" in ''|.|..|*/*) exit 0 ;; esac
+    [ -d "$rt_dir" ] || exit 0
+    rt_list="$rt_dir.retain"
+    rt_order=$( {
+        cat "$rt_list" 2>/dev/null
+        echo "@@ALTS_LISTING@@"
+        for rt_entry in "$rt_dir"/*; do
+            [ -e "$rt_entry" ] && printf '%s\n' "${rt_entry##*/}"
+        done
+    } | awk -v name="$rt_name" -v pre="$rt_pre" -v suf="$rt_suf" '
+        function fam(n) {
+            if (n == "" || n == "." || n == ".." || index(n, "/") > 0) return 0
+            if (pre != "" && index(n, pre) != 1) return 0
+            if (suf == "") return 1
+            return length(n) > length(suf) && substr(n, length(n) - length(suf) + 1) == suf
+        }
+        $0 == "@@ALTS_LISTING@@" { listing = 1; next }
+        !listing { if ($0 != "" && !($0 in known)) { known[$0] = 1; order[++count] = $0 }; next }
+        fam($0) && $0 != name { present[$0] = 1; if (!($0 in known)) print }
+        END { for (i = 1; i <= count; i++) if (order[i] in present) print order[i]; print name }')
+    rt_total=$(printf '%s\n' "$rt_order" | awk 'END { print NR }')
+    rt_drop=$((rt_total - rt_keep))
+    [ "$rt_drop" -gt 0 ] || rt_drop=0
+    rt_removed=0
+    if [ "$rt_drop" -gt 0 ]; then
+        while IFS= read -r rt_old; do
+            case "$rt_old" in ''|.|..|*/*) continue ;; esac
+            [ "$rt_old" != "$rt_name" ] || continue
+            rm -rf "$rt_dir/$rt_old" 2>/dev/null && rt_removed=$((rt_removed + 1))
+        done <<ALTS_RETAIN_EOF
+$(printf '%s\n' "$rt_order" | awk -v d="$rt_drop" 'NR <= d')
+ALTS_RETAIN_EOF
+    fi
+    if printf '%s\n' "$rt_order" | awk -v d="$rt_drop" 'NR > d' > "$rt_list.new" 2>/dev/null; then
+        mv -f "$rt_list.new" "$rt_list" 2>/dev/null ||
+            { cat "$rt_list.new" > "$rt_list" 2>/dev/null; rm -f "$rt_list.new"; }
+    fi
+    echo "LOG_RETAIN dir=${rt_dir##*/} keep=$rt_keep entries=$((rt_total - rt_drop)) removed=$rt_removed newest=$rt_name"
+)
+# END alts_log_retain
+
+# Backup member name of a stock path ("/" -> "_"), pure shell: the car's tr
+# (/mnt/app/armle/usr/bin/tr) intermittently dies with SIGSEGV.
+alts_files_key() {
+    alts_fk_rest=$1; alts_fk_out=
+    while :; do
+        case "$alts_fk_rest" in
+            */*) alts_fk_out="$alts_fk_out${alts_fk_rest%%/*}_"; alts_fk_rest=${alts_fk_rest#*/} ;;
+            *) alts_fk_out="$alts_fk_out$alts_fk_rest"; break ;;
+        esac
+    done
+    printf '%s\n' "$alts_fk_out"
+}
 
 # Secure release packages execute this source from an authenticated in-memory
 # pipe.  The tiny on-disk launcher supplies the real entry and asset directory;
@@ -78,8 +145,13 @@ if [ "${ALTS_DIAG_CAPTURED:-0}" != 1 ]; then
     if [ -n "$journal_volume" ] && [ -d "$journal_volume/Toolbox" ]; then
         journal_target="$journal_volume/MMI-Cockpit-Carplay/logs/operations/$journal_id.log"
         if ensure_dirs "${journal_target%/*}" 2>/dev/null; then
-            cp "$journal" "$journal_target.new" 2>/dev/null &&
-                mv "$journal_target.new" "$journal_target" 2>/dev/null || rm -f "$journal_target.new"
+            if cp "$journal" "$journal_target.new" 2>/dev/null &&
+                mv "$journal_target.new" "$journal_target" 2>/dev/null; then
+                # operation records: newest 20 (user decision 2026-11-05)
+                alts_log_retain "${journal_target%/*}" 20 "" .log "${journal_target##*/}" >/dev/null 2>&1 || true
+            else
+                rm -f "$journal_target.new"
+            fi
         fi
     fi
     cat "$journal"
@@ -478,7 +550,7 @@ select_firmware_profile() {
     selected=${REQUESTED_PROFILE:-}
     selection_source=explicit_argument
     if [ -z "$selected" ] && [ -f "$profiles_dir/SELECT_PROFILE" ]; then
-        selected=$(tr -d '\r\n ' < "$profiles_dir/SELECT_PROFILE")
+        selected=$(awk '{ gsub(/[\r\n ]/, ""); printf "%s", $0 }' "$profiles_dir/SELECT_PROFILE")
         selection_source=SD_SELECT_PROFILE
     fi
     if [ -z "$selected" ]; then
@@ -558,7 +630,7 @@ backup_originals() (
     for rel in "$dio_rel" "$LIVE_LIBAIRPLAY" "$nme_rel" "$LIVE_JSON_SI" "$LIVE_JSON_DIO"; do
         src=$(p "$rel")
         nonempty "$src" || { say "FAIL: cannot back up missing source $rel"; return 1; }
-        dst="$STAGE_DIR/files/$(echo "$rel" | tr '/' '_')"
+        dst="$STAGE_DIR/files/$(alts_files_key "$rel")"
         cp "$src" "$dst" || { say "FAIL: copy failed for $rel"; return 1; }
         same_bytes "$src" "$dst" || { say "FAIL: backup copy differs for $rel"; return 1; }
         cksum < "$dst" > "$dst.cksum" || return 1
@@ -782,7 +854,7 @@ verify_backup() (
     count=0
     while IFS= read -r rel; do
         case "$rel" in /eso/bin/apps/dio_manager|/mnt/app/eso/bin/apps/dio_manager|/eso/lib/libairplay.so|/armle/usr/lib/libNmeBaseClasses.so|/mnt/app/armle/usr/lib/libNmeBaseClasses.so|/eso/lib/libNmeBaseClasses.so|/mnt/system/etc/eso/production/smartphone_integrator.json|/mnt/system/etc/eso/production/dio_manager.json) ;; *) return 1 ;; esac
-        member="$BACKUP_DIR/files/$(echo "$rel" | tr '/' '_')"
+        member="$BACKUP_DIR/files/$(alts_files_key "$rel")"
         [ -s "$member" ] && [ "$(cksum < "$member")" = "$(cat "$member.cksum")" ] || return 1
         count=$((count + 1))
     done < "$BACKUP_MANIFEST"
@@ -922,7 +994,7 @@ restore_originals() (
     while IFS= read -r rel; do
         [ -n "$rel" ] || continue
         case "$rel" in /eso/bin/apps/dio_manager|/mnt/app/eso/bin/apps/dio_manager|/eso/lib/libairplay.so|/armle/usr/lib/libNmeBaseClasses.so|/mnt/app/armle/usr/lib/libNmeBaseClasses.so|/eso/lib/libNmeBaseClasses.so|/mnt/system/etc/eso/production/smartphone_integrator.json|/mnt/system/etc/eso/production/dio_manager.json) ;; *) return 1 ;; esac
-        key=$(echo "$rel" | tr '/' '_')
+        key=$(alts_files_key "$rel")
         src="$BACKUP_DIR/files/$key"
         dst=$(p "$rel")
         if [ ! -f "$src" ]; then say "FAIL: backup member missing for $rel"; ok=1; continue; fi

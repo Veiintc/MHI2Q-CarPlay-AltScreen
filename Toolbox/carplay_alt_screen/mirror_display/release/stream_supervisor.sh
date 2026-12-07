@@ -52,6 +52,9 @@ PIDFILE="$TMP_ROOT/altscreen_stream_supervisor.pid"
 STATEFILE="$TMP_ROOT/altscreen_stream_supervisor.active"
 LOGFILE="$TMP_ROOT/altscreen_stream_supervisor.log"
 STREAM_READY="$TMP_ROOT/altscreen-private111.stream-ready"
+# Same record while the OEM map gate still holds stream-ready back: pre-launch
+# the display so it is loaded and waiting when stream-ready arrives.
+STREAM_WARM="$TMP_ROOT/altscreen-private111.stream-warm"
 ACTIVE="${ALT111_MIRROR_ACTIVE_FILE:-$TMP_ROOT/mmi-altscreen-active}"
 MIRROR_PID="$TMP_ROOT/altscreen_mirror.pid"
 START="$ROOT/start_vehicle.sh"
@@ -79,14 +82,15 @@ altscreen_display_precheck || exit 5
 printf '' > "$LOGFILE"
 echo "STREAM_SUPERVISOR=STARTED pid=$$ policy=private111_stable_frames_no_fixed_delay marker=$STREAM_READY" >> "$LOGFILE"
 
-read_stream_key() (
+read_marker_key() (
   exec 9>&-
-  [ -s "$STREAM_READY" ] || return 1
-  producer_pid=$(sed -n 's/^pid=//p' "$STREAM_READY" 2>/dev/null | head -n 1)
-  generation=$(sed -n 's/^generation=//p' "$STREAM_READY" 2>/dev/null | head -n 1)
-  cookie=$(sed -n 's/^cookie=//p' "$STREAM_READY" 2>/dev/null | head -n 1)
-  frames=$(sed -n 's/^frames=//p' "$STREAM_READY" 2>/dev/null | head -n 1)
-  complete=$(sed -n 's/^ready=//p' "$STREAM_READY" 2>/dev/null | head -n 1)
+  marker=$1
+  [ -s "$marker" ] || return 1
+  producer_pid=$(sed -n 's/^pid=//p' "$marker" 2>/dev/null | head -n 1)
+  generation=$(sed -n 's/^generation=//p' "$marker" 2>/dev/null | head -n 1)
+  cookie=$(sed -n 's/^cookie=//p' "$marker" 2>/dev/null | head -n 1)
+  frames=$(sed -n 's/^frames=//p' "$marker" 2>/dev/null | head -n 1)
+  complete=$(sed -n 's/^ready=//p' "$marker" 2>/dev/null | head -n 1)
   case "$producer_pid" in ''|*[!0-9]*) return 1 ;; esac
   case "$generation" in ''|*[!0-9]*) return 1 ;; esac
   case "$frames" in ''|*[!0-9]*) return 1 ;; esac
@@ -97,6 +101,8 @@ read_stream_key() (
   kill -0 "$producer_pid" 2>/dev/null || return 1
   printf '%s:%s:%s\n' "$producer_pid" "$generation" "$cookie"
 )
+read_stream_key() { read_marker_key "$STREAM_READY"; }
+read_warm_key() { read_marker_key "$STREAM_WARM"; }
 
 mirror_running() (
   exec 9>&-
@@ -112,12 +118,24 @@ stop_display() {
   rm -f "$STATEFILE" 9>&- 2>/dev/null || true
 }
 
+# V4.1 config framework (altscreen_config.sh) runs first, in the background:
+# it waits for the SD card, syncs config.ini and RGI/ into the car, runs the
+# config modules (each writes its own state/<module>.conf), and then execs
+# rgi_supervisor.sh, which starts the renderer only when state/rgi.conf asks for
+# it.  The stream loop below never waits for it, so a missing SD card delays
+# only RGI, never the cluster picture.  The hook reads config at CarPlay connect,
+# which comes long after the SD card is normally mounted.
+CONFIG_PIDFILE="$TMP_ROOT/altscreen_config.pid"
+
+
 cleanup() {
   trap - 0 1 2 15
   if [ -n "$RGI_PID" ]; then
     # A completed child may have been reaped automatically. Never signal its
-    # historical PID if the renderer supervisor no longer owns that marker.
-    if [ "$(cat "$TMP_ROOT/altscreen_rgi_supervisor.pid" 9>&- 2>/dev/null || true)" = "$RGI_PID" ]; then
+    # historical PID if neither the config framework (still waiting for the SD
+    # card) nor the renderer supervisor it execs into owns that marker.
+    if [ "$(cat "$TMP_ROOT/altscreen_rgi_supervisor.pid" 9>&- 2>/dev/null || true)" = "$RGI_PID" ] ||
+       [ "$(cat "$CONFIG_PIDFILE" 9>&- 2>/dev/null || true)" = "$RGI_PID" ]; then
       kill -TERM "$RGI_PID" 2>/dev/null || true
     fi
     wait "$RGI_PID" 2>/dev/null || true
@@ -134,16 +152,54 @@ trap 'exit 0' 1 2 15
 printf '%s\n' "$$" > "$PIDFILE"
 # Close the lease-to-pid-publication STOP race before launching either child.
 [ ! -f "$STOP_GUARD" ] || exit 0
-if [ -x "$ROOT/rgi_supervisor.sh" ]; then
+# Config framework first; it execs the renderer supervisor when it is done.
+if [ -f "$ROOT/altscreen_config.sh" ]; then
+  if [ -x "$ROOT/rgi_supervisor.sh" ]; then
+    /bin/sh "$ROOT/altscreen_config.sh" boot --then "$ROOT/rgi_supervisor.sh" 9>&- >> "$LOGFILE" 2>&1 &
+  else
+    /bin/sh "$ROOT/altscreen_config.sh" boot 9>&- >> "$LOGFILE" 2>&1 &
+  fi
+  RGI_PID=$!
+elif [ -x "$ROOT/rgi_supervisor.sh" ]; then
+  echo "CONFIG_SYNC=FAIL reason=framework_missing" >> "$LOGFILE"
   /bin/sh "$ROOT/rgi_supervisor.sh" 9>&- >> "$LOGFILE" 2>&1 &
   RGI_PID=$!
 fi
 
+PREWARM_FAILED=""
 while [ ! -f "$STOP_GUARD" ]; do
   KEY=$(read_stream_key 2>/dev/null || true)
+  WARM=""
+  [ -n "$KEY" ] || WARM=$(read_warm_key 2>/dev/null || true)
   OLD_KEY=$(cat "$STATEFILE" 9>&- 2>/dev/null || true)
 
-  if [ -n "$KEY" ]; then
+  if [ -z "$KEY" ] && [ -n "$WARM" ]; then
+    # Pre-launch: the display loads now and waits for stream-ready itself.
+    # One attempt per stream; a failure falls back to the stream-ready start.
+    if [ -n "$OLD_KEY" ] && [ "$OLD_KEY" != "$WARM" ]; then
+      echo "STREAM_SESSION_CHANGE old=$OLD_KEY new=$WARM action=RESTART_DISPLAY" >> "$LOGFILE"
+      stop_display
+      OLD_KEY=""
+    fi
+    if ! mirror_running && [ "$PREWARM_FAILED" != "$WARM" ] && [ "$OLD_KEY" != "$WARM" ]; then
+      echo "STREAM_WARM key=$WARM reason=oem_map_pending action=PRELAUNCH_DISPLAY" >> "$LOGFILE"
+      start_rc=0
+      if ALT111_MIRROR_RESTART_REASON=stream_warm ALT111_MIRROR_PREWARM_KEY="$WARM" ALT111_STREAM_SUPERVISED=1 ALT111_RECOVER_CURRENT_SESSION=1 /bin/sh "$START" 9>&- >> "$LOGFILE" 2>&1; then
+        if ! mirror_running; then
+          start_rc=3
+        fi
+      else
+        start_rc=$?
+      fi
+      if [ "$start_rc" -eq 0 ]; then
+        printf '%s\n' "$WARM" > "$STATEFILE"
+      else
+        PREWARM_FAILED=$WARM
+        rm -f "$STATEFILE" 9>&- 2>/dev/null || true
+        echo "STREAM_PRELAUNCH_FAILED key=$WARM rc=$start_rc fallback=STREAM_READY_START" >> "$LOGFILE"
+      fi
+    fi
+  elif [ -n "$KEY" ]; then
     if [ -n "$OLD_KEY" ] && [ "$OLD_KEY" != "$KEY" ]; then
       echo "STREAM_SESSION_CHANGE old=$OLD_KEY new=$KEY action=RESTART_DISPLAY" >> "$LOGFILE"
       stop_display
@@ -179,6 +235,19 @@ while [ ! -f "$STOP_GUARD" ]; do
     if mirror_running || [ -f "$ACTIVE" ] || [ -s "$STATEFILE" ]; then
       echo "STREAM_NOT_READY action=STOP_DISPLAY" >> "$LOGFILE"
       stop_display
+    fi
+  fi
+
+  # 1 MiB cap, checked every 30 s (user decision 2026-11-05): truncate the same
+  # inode in place (flat /tmp, no rename).  Children append with O_APPEND and go
+  # on at the new end; the boot recorder already copied older lines to the SD card.
+  SS_LOG_TICK=$((${SS_LOG_TICK:-0} + 1))
+  if [ "$SS_LOG_TICK" -ge 30 ]; then
+    SS_LOG_TICK=0
+    ss_log_bytes=$(wc -c < "$LOGFILE" 9>&- 2>/dev/null | awk '{ print $1 + 0 }' 9>&-)
+    if [ "${ss_log_bytes:-0}" -ge 1048576 ]; then
+      printf '' > "$LOGFILE" 2>/dev/null &&
+        echo "STREAM_SUPERVISOR_LOG_RESET limit=1048576 mode=same_inode" >> "$LOGFILE"
     fi
   fi
 

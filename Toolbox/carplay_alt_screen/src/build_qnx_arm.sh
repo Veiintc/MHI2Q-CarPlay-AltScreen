@@ -1,9 +1,8 @@
 #!/bin/sh
-# Build the universal MIB2Q AUG22 preload fallback (QNX ARMv7 LE).
+# Build the universal MIB2Q AUG22 preload module (QNX ARMv7 LE).
 #
-# K1004/P1404 continue to use build_k1004_overlay.sh and their measured direct
-# overlay.  This standalone object is packaged only as the fallback for AUG22
-# binaries that do not match either known baseline.  Its stock calls are resolved
+# The current installer selects this module for all supported AUG22 binaries.
+# Historical direct overlays remain source references. Stock calls are resolved
 # by name and its internal libairplay redirects are derived from ELF relocations,
 # never from a firmware-relative GOT/function offset.
 set -eu
@@ -20,6 +19,11 @@ CF="$CF -isystem $(clang -print-file-name=include)"
 CF="$CF -I$INCLUDE_SRC -I$INCLUDE_SRC/qnxshim"
 LF="-fuse-ld=lld -nostdlib -shared -Wl,--build-id=none,--no-rosegment,-z,norelro,-z,max-page-size=4096"
 LF="$LF -Wl,--hash-style=sysv -Wl,--no-as-needed -L$STUBS -Wl,--allow-shlib-undefined"
+if [ "${ALTSCREEN_P1002_WIRELESS:-0}" = 1 ]; then
+  CF="$CF -DALTSCREEN_P1002_WIRELESS=1"
+  # Keep the V4.1 module's local calls out of the loader's preload ordering.
+  LF="$LF -Wl,-Bsymbolic-functions"
+fi
 
 LLD_PROG="$(clang --print-prog-name=ld.lld 2>/dev/null || true)"
 if [ -n "$LLD_PROG" ] && [ -x "$LLD_PROG" ]; then
@@ -110,7 +114,7 @@ SRCS=""
 # legacy PlatformControl symbol; never compile p1404_airplay.c separately here.
 # p1404_private111_backend.c p1404_firewall.c remains the same authenticated/private111 core used
 # by the known profiles.  Universalization changes only discovery/interposition.
-for c in altscreen_core.c altscreen_paths.c altscreen_profile.c altscreen_state.c altscreen_state_private.c private111_direct_tap.c p1404_private111.c p1404_private111_backend.c p1404_firewall.c p1404_cockpit_native.c p1404_setup_merge.c p1404_resolve.c p1404_iap2.c p1404_observe.c p1404_airplay_fullchain.c aug22_dynamic_reloc.c aug22_dynamic_diag.c altscreen_hook.c; do
+for c in alt_config.c altscreen_core.c altscreen_paths.c altscreen_profile.c altscreen_state.c altscreen_state_private.c private111_direct_tap.c p1404_private111.c p1404_private111_backend.c p1404_firewall.c p1404_cockpit_native.c p1404_setup_merge.c p1404_resolve.c p1404_iap2.c p1404_observe.c p1404_airplay_fullchain.c aug22_dynamic_reloc.c aug22_dynamic_diag.c altscreen_hook.c; do
   [ -f "$SRC/$c" ] || { echo "missing $SRC/$c"; exit 1; }
   input="$SRC/$c"
   [ "$c" != altscreen_hook.c ] || input="$HOOK_SRC"
@@ -127,8 +131,8 @@ printf "\\002\\000\\000\\005" | dd of="$OUT/libcarplay_altscreen.so" bs=1 seek=3
 
 SO="$OUT/libcarplay_altscreen.so"
 python3 "$SRC/tools/validate_qnx_load_layout.py" "$SO" > "$OUT/QNX_LOAD_LAYOUT.json"
-RE=arm-linux-gnueabihf-readelf
-DS=arm-linux-gnueabihf-readelf
+RE=${ALTSCREEN_READELF:-arm-linux-gnueabihf-readelf}
+DS=$RE
 
 echo "===== ELF verification (03.C) ====="
 file "$SO"
@@ -243,8 +247,8 @@ DISPLAY_LF=$(printf '%s\n' "$LF" | sed "s#$OUT#<BUILD>#g")
 echo "===== BUILD_INFO (03.A) ====="
 {
   echo "component        libcarplay_altscreen.so"
-  echo "accepted_train   MIB2Q_AUG22_FALLBACK_ONLY"
-  echo "compat_policy    KNOWN_K1004_P1404_FIRST_THEN_DYNAMIC"
+  echo "accepted_train   MIB2Q_AUG22"
+  echo "compat_policy    UNIVERSAL_ONLY_DYNAMIC_RELOCATION_FAIL_OPEN"
   echo "abi_profiles     UNIVERSAL_DYNAMIC_RELOCATION"
   echo "host_processes   dio_manager,smartphone_integrator"
   echo "process_name     procfs_then_qnx_cmdname_argv_progname"
@@ -269,9 +273,10 @@ cat "$OUT/BUILD_INFO.txt"
 echo
 echo "===== MANIFEST (03.E) ====="
 {
-  echo "CarPlay AltScreen MIB2Q AUG22 universal fallback candidate"
+  echo "CarPlay AltScreen V4.1 Fix2 Source Port universal candidate"
   echo
-  echo "Known exact K1004/P1404 devices do not use this binary."
+  echo "The current installer uses this module for supported AUG22 devices."
+  echo "This rebuilt candidate has not been validated on a vehicle."
   echo "Runtime resolves stock libairplay functions and GOT slots by symbol/relocation name."
   echo "Install backup, transaction authorization, automatic encrypted SD diagnostics and SAVE+RESTORE remain enabled."
   echo

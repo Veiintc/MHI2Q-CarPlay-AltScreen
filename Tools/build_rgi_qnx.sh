@@ -20,7 +20,7 @@ awk '/global:/{g=1;next} /local:/{g=0} g{gsub(/[;[:space:]]/,""); if(length) pri
 $NM -D --defined-only "$OUT/libcarplay_rgi_meta.so" | awk 'NF>=3{print $3}' | sort > "$OUT/actual"
 diff -u "$OUT/expected" "$OUT/actual"
 cd "$SRC/rgi_renderer/src"
-MR_SRCS="main.c render.c maneuver.c route_path.c server.c supervisor_lease.c platform_qnx.c ../common/cluster_surface.c"
+MR_SRCS="main.c render.c maneuver.c route_path.c server.c supervisor_lease.c rgi_pack.c rgi_font.c rgi_card.c platform_qnx.c ../common/cluster_surface.c"
 gen_stub(){ local so="$1" rx="$2"; shift 2
  grep -rhoE "$rx" "$@" | sort -u | sed 's/.*/int &(){return 0;}/' > "$OUT/st_$so.c"
  $CC -shared -fPIC -Wl,-soname,"$so" "$OUT/st_$so.c" -o "$OUT/$so"
@@ -32,7 +32,8 @@ mkdir -p "$OUT/rgi-scene"
 OBJS=""
 for source in scene/scene.cpp scene/geometry.cpp scene/layout.cpp scene/lane_panel.cpp; do
  obj="$OUT/rgi-scene/$(basename "$source" .cpp).o"
- $CXX -O2 -std=c++11 -Wall -Wextra -fno-exceptions -fno-rtti -D__QNX__ -DPLATFORM_QNX -fdata-sections -ffunction-sections -isystem "$QNX_TARGET/usr/include/c++/4.4.2" -isystem "$QNX_TARGET/usr/include/c++/4.4.2/arm-unknown-nto-qnx6.5.0eabi" -I. -I../common -I"$SRC/rgi_renderer/toolchain/qnx65-abi/include" -c "$source" -o "$obj"
+ # QNX 6.5 hides its C99 math declarations when compiling C++.
+ $CXX -O2 -std=c++11 -D_HAS_C9X=1 -nostdinc++ -Wall -Wextra -fno-exceptions -fno-rtti -D__QNX__ -DPLATFORM_QNX -fdata-sections -ffunction-sections -isystem "$QNX_TARGET/usr/include/c++/4.4.2" -isystem "$QNX_TARGET/usr/include/c++/4.4.2/arm-unknown-nto-qnx6.5.0eabi" -I. -I../common -I"$SRC/rgi_renderer/toolchain/qnx65-abi/include" -c "$source" -o "$obj"
  OBJS="$OBJS $obj"
 done
 $CC -O2 -std=gnu99 -Wall -D__QNX__ -DPLATFORM_QNX -fdata-sections -ffunction-sections -I. -I../common -I"$SRC/rgi_renderer/toolchain/qnx65-abi/include" $MR_SRCS $OBJS -o "$OUT/maneuver_render" -Wl,--gc-sections -Wl,--allow-shlib-undefined -L"$OUT" -l:libscreen.so.1 -l:libEGL.so.1 -l:libGLESv2.so.1 -lsocket -lm

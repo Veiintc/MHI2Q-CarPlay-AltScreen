@@ -11,6 +11,16 @@
  */
 package com.luka.carplay;
 
+import com.luka.carplay.core.ScreenNavStatusGate;
+import com.luka.carplay.input.ConsoleKeyCarPlay;
+import com.luka.carplay.framework.CrashTrace;
+import com.luka.carplay.framework.ElapsedClock;
+import com.luka.carplay.framework.StateFile;
+import com.luka.carplay.routeguidance.BAPBridge;
+import com.luka.carplay.routeguidance.MapDayNight;
+import com.luka.carplay.speech.SiriShortPress;
+import org.osgi.framework.BundleContext;
+
 import com.luka.carplay.cursor.CursorController;
 import com.luka.carplay.cluster.ClusterStateController;
 import java.io.File;
@@ -115,55 +125,48 @@ public class CarPlayHook {
     public static void onActivate(Object context) {
         queueLifecycle(context, true);
     }
+    /** V4.1 reconstructed activateNow behavior.
+     * Parameters: Object. Returns: as declared; void methods update module state.
+     */
+private static void activateNow(Object var0) {
+      if (active && savedContext != var0) {
+         deactivateNow();
+      }
 
-    private static void activateNow(Object context) {
-        if (active && savedContext != context) deactivateNow();
-        ++activationGeneration;
-        Log.refreshLevel();
-        Log.i(TAG, "onActivate");
-        Log.i(TAG, "Build: " + BUILD_ID);
+      activationGeneration++;
+      Log.refreshLevel();
+      CrashTrace.refresh("activate build=2026-10-11-allemon-1289981-lifecycle-review generation=" + activationGeneration);
+      Log.i("CarPlayHook", "onActivate");
+      Log.i("CarPlayHook", "Build: 2026-10-11-allemon-1289981-lifecycle-review");
+      CursorController.getInstance();
+      CarplayBus.getInstance().start();
+      TelephonyEventBridge.attach(var0);
+      StockPhoneKeyFilter.install(var0);
+      SiriShortPress.install(var0);
+      active = true;
+      carplayPresent = true;
+      savedContext = var0;
+      MapDayNight.start(var0);
+      frameworkAccess = extractFramework(var0);
+      ConsoleKeyCarPlay.activate(var0);
+      ClusterStateController.start(frameworkAccess);
+      ClusterStateController.setCarPlaySessionActive(true);
+      startRgiRuntimeMonitor();
 
-        /* Construct CursorController (touchpad-input controller; the
-         * name is legacy from when this drove an on-screen cursor).
-         * Trivial singleton init — no bus traffic — but we touch it
-         * here so the DSI patch's setTouchSink() lands on a live
-         * instance from the first event. */
-        CursorController.getInstance();
+      try {
+         if (tryInit(var0)) {
+            Log.i("CarPlayHook", "Initialized on first attempt");
+            return;
+         }
 
-        /* Kick the bus up front so every module has a live channel
-         * to the hook before the first CarPlay event fires.  Both install
-         * modes: the OEM map gate (0x0119) needs it even without RGI.
-         * Idempotent. */
-        CarplayBus.getInstance().start();
+         Log.i("CarPlayHook", "Starting retry thread");
+         startRetryThread(var0);
+      } catch (Throwable var2) {
+         Log.e("CarPlayHook", "onActivate error", var2);
+         startRetryThread(var0);
+      }
+   }
 
-        /* Cluster telephone tab: CarPlay call state and dialing from the stock
-         * terminal-mode event bus.  Once per bus, every install mode; it never
-         * throws into the activation. */
-        TelephonyEventBridge.attach(context);
-        StockPhoneKeyFilter.install(context);   /* drop the duplicate stock MFL phone key during a gated CarPlay call; no-op if unreachable */
-
-        active = true;
-        carplayPresent = true;
-        savedContext = context;
-        frameworkAccess = extractFramework(context);
-        ClusterStateController.start(frameworkAccess);
-        ClusterStateController.setCarPlaySessionActive(true);
-        startRgiRuntimeMonitor();
-
-        try {
-            if (tryInit(context)) {
-                Log.i(TAG, "Initialized on first attempt");
-                return;
-            }
-
-            Log.i(TAG, "Starting retry thread");
-            startRetryThread(context);
-
-        } catch (Throwable t) {
-            Log.e(TAG, "onActivate error", t);
-            startRetryThread(context);
-        }
-    }
 
     /**
      * Called when CarPlay device deactivates.
@@ -171,68 +174,72 @@ public class CarPlayHook {
     public static void onDeactivate() {
         queueLifecycle(null, false);
     }
+    /** V4.1 reconstructed deactivateNow behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private static void deactivateNow() {
+      Log.i("CarPlayHook", "onDeactivate");
+      active = false;
+      activationGeneration++;
+      carplayRunning = false;
+      carplayPresent = false;
+      ConsoleKeyCarPlay.deactivate();
+      ClusterStateController.setCarPlaySessionActive(false);
+      ClusterStateController.setRgiPresentationActive(false);
+      StockPhoneKeyFilter.uninstall();
+      SiriShortPress.uninstall();
+      MapDayNight.stop();
 
-    private static void deactivateNow() {
-        Log.i(TAG, "onDeactivate");
-        active = false;
-        ++activationGeneration;
-        carplayRunning = false;
-        carplayPresent = false;
-        ClusterStateController.setCarPlaySessionActive(false);
-        ClusterStateController.setRgiPresentationActive(false);
-        StockPhoneKeyFilter.uninstall();   /* restore the stock phone controller */
+      try {
+         RouteGuidance var0 = routeGuidance;
+         routeGuidance = null;
 
-        try {
-            /* Stop modules */
-            RouteGuidance old = routeGuidance;
-            routeGuidance = null;
-            try { if (old != null) old.stop(); }
-            catch (Throwable t) { Log.e(TAG, "RGI teardown error", t); }
-            releaseNaviService();
-
-            /* Unregister listener */
-            if (savedContext != null && listenerProxy != null) {
-                IDeviceManager dm = getDeviceManager(savedContext);
-                if (dm != null) {
-                    unregisterListener(dm);
-                }
+         try {
+            if (var0 != null) {
+               var0.stop();
             }
+         } catch (Throwable var16) {
+            Log.e("CarPlayHook", "RGI teardown error", var16);
+         }
 
-        } catch (Throwable t) {
-            Log.e(TAG, "onDeactivate error", t);
-        } finally {
-            frameworkAccess = null; // KOMO teardown needs it until stop() finishes.
-            releaseNaviService();
-            registered = false;
-            listenerProxy = null;
-            savedContext = null;
-            retrying = false;
-            if (retryThread != null) retryThread.interrupt();
-            retryThread = null;
-            /* Drain any in-flight 2-finger gesture so iOS sees a
-             * proper touch-up (not a cancel) — otherwise the next
-             * session starts with a stuck-finger state.  Wrapped in
-             * try/catch: shutdown must not prevent bus teardown. */
-            try {
-                CursorController.getInstance().shutdown();
-            } catch (Throwable t) {
-                Log.e(TAG, "input shutdown error", t);
+         releaseNaviService();
+         if (savedContext != null && listenerProxy != null) {
+            IDeviceManager var1 = getDeviceManager(savedContext);
+            if (var1 != null) {
+               unregisterListener(var1);
             }
-            /* Block up to 200 ms for the writer to actually put the
-             * shutdown frames on the wire.  CarplayBus.stop() wipes
-             * sendQueue[] inside closeConnectionLocked, so without
-             * this flush the final touch-up + CMD_CURSOR_HIDE would
-             * race the close and often lose. */
-            try {
-                CarplayBus.getInstance().flush(200);
-            } catch (Throwable t) {
-                Log.e(TAG, "bus flush error", t);
-            }
-            /* Tear down bus last — after every module has had a chance
-             * to unsubscribe above.  stop() is idempotent. */
-            CarplayBus.getInstance().stop();
-        }
-    }
+         }
+      } catch (Throwable var17) {
+         Log.e("CarPlayHook", "onDeactivate error", var17);
+      } finally {
+         frameworkAccess = null;
+         releaseNaviService();
+         registered = false;
+         listenerProxy = null;
+         savedContext = null;
+         retrying = false;
+         if (retryThread != null) {
+            retryThread.interrupt();
+         }
+
+         retryThread = null;
+
+         try {
+            CursorController.getInstance().shutdown();
+         } catch (Throwable var15) {
+            Log.e("CarPlayHook", "input shutdown error", var15);
+         }
+
+         try {
+            CarplayBus.getInstance().flush(200L);
+         } catch (Throwable var14) {
+            Log.e("CarPlayHook", "bus flush error", var14);
+         }
+
+         CarplayBus.getInstance().stop();
+      }
+   }
+
 
     /* ============================================================
      * Initialization
@@ -370,11 +377,13 @@ public class CarPlayHook {
     private static boolean isRgiWithdrawn() {
         return new File("/tmp/mmi-rgi.disabled").exists();
     }
+    /** V4.1 reconstructed isRgiPresentationDisabled behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private static boolean isRgiPresentationDisabled() {
+      return "off".equals(StateFile.get("rgi", "mode", "off"));
+   }
 
-    /* NO RGI install: no maneuver presentation; route text stays in the lower bar. */
-    private static boolean isRgiPresentationDisabled() {
-        return new File("/mnt/app/root/carplay-altscreen/state/rgi.disabled").exists();
-    }
 
     public static void pollRgiRuntime() {
         synchronized (RGI_LOCK) { pollRgiRuntimeNow(); }

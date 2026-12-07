@@ -123,6 +123,17 @@ void render_overlay_mesh(const float *xy, int count, float x, float y,
 /* Destination RGBA attenuation in the overlay pass, before drawing the row. */
 void render_overlay_cutout(cr_rect_t area,float feather_x,float feather_y,float alpha);
 void render_end_overlay(void);
+/* Create/delete/update a bounded RGBA texture. Parameters: dimensions, RGBA
+ * bytes, or texture ID/rectangle. Creation returns GL ID (0 on error), other
+ * functions return nothing. A NULL image creates a transparent texture. */
+unsigned render_rgi_texture(int width,int height,const unsigned char *rgba);
+void render_rgi_texture_delete(unsigned texture);
+void render_rgi_texture_update(unsigned texture,int x,int y,int w,int h,const unsigned char *rgba);
+/* Draw a tinted sprite in source pixels. Parameters: texture, destination,
+ * normalized UV rectangle, RGBA tint and logical canvas size. No return. */
+void render_rgi_quad(unsigned texture,float x,float y,float w,float h,
+                     float u0,float v0,float u1,float v1,
+                     float r,float g,float b,float a,int canvas_w,int canvas_h);
 /* ================================================================
  * Single-FBO painter's algorithm mask rendering API
  *

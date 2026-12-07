@@ -105,7 +105,7 @@ INSTALL_TXN_DIR="$SD_ROOT/install-transaction/active"
 RUNTIME_OWNER=.mmi-cockpit-carplay-runtime-owner
 RUNTIME_PUBLISHED=0
 RUNTIME_HAD_CURRENT=0
-RUNTIME_SCRIPTS="altscreen_chain_test.sh altscreen_chain_test_known.sh altscreen_chain_test_universal.sh altscreen_console.sh altscreen_install.sh altscreen_v33_rgi_config.sh altscreen_sd_writable.sh altscreen_install_transaction.sh altscreen_restore_transaction.sh altscreen_restore_apply.sh altscreen_persistent_diag.sh altscreen_adaptive_diag.sh altscreen_boot_diag.sh altscreen_live_diag.sh altscreen_preload.awk install_mmi_cockpit_carplay_rx.sh install_mmi_cockpit_carplay_no_rgi.sh install_mmi_cockpit_carplay_with_rgi.sh install_mmi_cockpit_carplay_with_card.sh install_mmi_cockpit_carplay_with_rgi_card.sh cluster_card_layout.sh start_mmi_cockpit_carplay_test.sh start_mmi_cockpit_carplay_rx_test.sh force_start_mmi_cockpit_carplay_rx_test.sh stop_mmi_cockpit_carplay_test.sh status_mmi_cockpit_carplay_test.sh finish_mmi_cockpit_carplay_test.sh"
+RUNTIME_SCRIPTS="altscreen_chain_test.sh altscreen_chain_test_known.sh altscreen_chain_test_universal.sh altscreen_console.sh altscreen_install.sh altscreen_v33_rgi_config.sh altscreen_sd_writable.sh altscreen_install_transaction.sh altscreen_restore_transaction.sh altscreen_restore_apply.sh altscreen_persistent_diag.sh altscreen_adaptive_diag.sh altscreen_boot_diag.sh altscreen_live_diag.sh altscreen_preload.awk install_mmi_cockpit_carplay_rx.sh install_mmi_cockpit_carplay.sh start_mmi_cockpit_carplay_test.sh start_mmi_cockpit_carplay_rx_test.sh force_start_mmi_cockpit_carplay_rx_test.sh stop_mmi_cockpit_carplay_test.sh status_mmi_cockpit_carplay_test.sh finish_mmi_cockpit_carplay_test.sh"
 
 mount_app_rw(){ [ "$TESTING" = 1 ] || mount -uw /mnt/app; }
 mount_app_ro(){ [ "$TESTING" = 1 ] || mount -ur /mnt/app; }
@@ -187,7 +187,7 @@ validate_runtime_sources(){
         [ -s "$src" ] || { echo "FAIL: runtime companion missing/empty: $src" >&2; return 1; }
         case "$name" in *.sh) sh -n "$src" || { echo "FAIL: runtime companion shell syntax: $name" >&2; return 1; } ;; esac
     done
-    for name in carplay-alt111-mirror-display start_vehicle.sh stop_vehicle.sh stream_supervisor.sh rgi_supervisor.sh BUILD_INFO.txt LICENSE.MMI-MIRROR SHA256SUMS; do
+    for name in carplay-alt111-mirror-display start_vehicle.sh stop_vehicle.sh stream_supervisor.sh rgi_supervisor.sh altscreen_config.sh altscreen_config_screen.sh altscreen_config_card.sh altscreen_config_rgi.sh altscreen_config_siri.sh BUILD_INFO.txt LICENSE.MMI-MIRROR SHA256SUMS; do
         [ -s "$MIRROR_SD/$name" ] || { echo "FAIL: integrated direct-display sidecar missing/empty: $MIRROR_SD/$name" >&2; return 1; }
     done
     grep -Fq 'release_binary_status=PRIVATE111_DIRECT_DISPLAY_V3_5' "$MIRROR_SD/BUILD_INFO.txt" 2>/dev/null &&
@@ -202,6 +202,11 @@ validate_runtime_sources(){
     sh -n "$MIRROR_SD/stop_vehicle.sh" || return 1
     sh -n "$MIRROR_SD/stream_supervisor.sh" || return 1
     sh -n "$MIRROR_SD/rgi_supervisor.sh" || return 1
+    sh -n "$MIRROR_SD/altscreen_config.sh" || return 1
+    sh -n "$MIRROR_SD/altscreen_config_screen.sh" || return 1
+    sh -n "$MIRROR_SD/altscreen_config_card.sh" || return 1
+    sh -n "$MIRROR_SD/altscreen_config_rgi.sh" || return 1
+    sh -n "$MIRROR_SD/altscreen_config_siri.sh" || return 1
     printf '%s\n' '{"carplay":{"envs":[]}}' |
         awk -v validate=1 -f "$SD_SCRIPTS/altscreen_preload.awk" >/dev/null || return 1
     return 0
@@ -256,16 +261,9 @@ install_runtime_scripts(){
         mount_app_ro >/dev/null 2>&1 || true
         return 1
     }
-    if [ "${ALTS_INSTALL_RGI_MODE:-WITH}" = NO ]; then
-        printf '' > "$RUNTIME_STAGE/state/rgi.disabled" || return 1
-        chmod 644 "$RUNTIME_STAGE/state/rgi.disabled" || return 1
-    fi
-    # Phone maneuver card (INSTALL WITH CARD / RGI CARD). The hook reads it on
-    # every showUI; CARD LEFT/TOP/RIGHT write state/cluster-card-layout.txt.
-    if [ "${ALTS_INSTALL_CARD_MODE:-NO}" = WITH ]; then
-        printf '' > "$RUNTIME_STAGE/state/card.enabled" || return 1
-        chmod 644 "$RUNTIME_STAGE/state/card.enabled" || return 1
-    fi
+    # No install-time card/RGI markers.  The config framework
+    # (bin/mirror/altscreen_config.sh) resolves config.ini and the RGI packs into
+    # state/<module>.conf once below (CONFIG_RESOLVED) and again at every boot.
     echo "RUNTIME_STAGING_POLICY=BOUNDED path=/mnt/app/root/.carplay-altscreen.new legacy_pid_staging=reaped"
     for name in $RUNTIME_SCRIPTS; do
         src="$SD_SCRIPTS/$name"; dst="$RUNTIME_STAGE/bin/$name"
@@ -281,7 +279,7 @@ install_runtime_scripts(){
         }
     done
     ensure_dirs "$RUNTIME_STAGE/bin/mirror" || { rm -rf "$RUNTIME_STAGE" 2>/dev/null || true; mount_app_ro >/dev/null 2>&1 || true; return 1; }
-    for name in carplay-alt111-mirror-display start_vehicle.sh stop_vehicle.sh stream_supervisor.sh rgi_supervisor.sh BUILD_INFO.txt LICENSE.MMI-MIRROR SHA256SUMS; do
+    for name in carplay-alt111-mirror-display start_vehicle.sh stop_vehicle.sh stream_supervisor.sh rgi_supervisor.sh altscreen_config.sh altscreen_config_screen.sh altscreen_config_card.sh altscreen_config_rgi.sh altscreen_config_siri.sh BUILD_INFO.txt LICENSE.MMI-MIRROR SHA256SUMS; do
         [ -f "$MIRROR_SD/$name" ] || continue
         cp "$MIRROR_SD/$name" "$RUNTIME_STAGE/bin/mirror/$name" &&
         cmp -s "$MIRROR_SD/$name" "$RUNTIME_STAGE/bin/mirror/$name" || {
@@ -290,7 +288,7 @@ install_runtime_scripts(){
             return 1
         }
     done
-    chmod 755 "$RUNTIME_STAGE/bin/mirror/carplay-alt111-mirror-display"               "$RUNTIME_STAGE/bin/mirror/start_vehicle.sh"               "$RUNTIME_STAGE/bin/mirror/stop_vehicle.sh"               "$RUNTIME_STAGE/bin/mirror/stream_supervisor.sh" "$RUNTIME_STAGE/bin/mirror/rgi_supervisor.sh" || {
+    chmod 755 "$RUNTIME_STAGE/bin/mirror/carplay-alt111-mirror-display"               "$RUNTIME_STAGE/bin/mirror/start_vehicle.sh"               "$RUNTIME_STAGE/bin/mirror/stop_vehicle.sh"               "$RUNTIME_STAGE/bin/mirror/stream_supervisor.sh" "$RUNTIME_STAGE/bin/mirror/rgi_supervisor.sh" "$RUNTIME_STAGE/bin/mirror/altscreen_config.sh" || {
         rm -rf "$RUNTIME_STAGE" 2>/dev/null || true
         mount_app_ro >/dev/null 2>&1 || true
         return 1
@@ -312,6 +310,51 @@ install_runtime_scripts(){
         mount_app_ro >/dev/null 2>&1 || true
         return 1
     }
+    # Seed the user-editable files from the SD-card ROOT into the runtime:
+    # config.ini and the RGI/ card packs.  Deliberately OUTSIDE bin/ so they are
+    # never part of the bin/ byte-compare (user content, editable).  This is the
+    # initial seed at install/START, so the very first boot already runs with the
+    # user's settings even if the SD card mounts late; afterwards the config
+    # framework (altscreen_config.sh) re-syncs both on every boot.  Best-effort:
+    # a failed copy only means that boot uses the built-in defaults.  The whole
+    # staged runtime is still published/rolled back atomically.
+    # Preserve native Settings overrides during an atomic runtime upgrade.
+    if [ -f "$RUNTIME_ROOT/menu.ini" ]; then
+        if ! cp "$RUNTIME_ROOT/menu.ini" "$RUNTIME_STAGE/menu.ini" ||
+           ! cmp -s "$RUNTIME_ROOT/menu.ini" "$RUNTIME_STAGE/menu.ini"; then
+            echo "MENU_CONFIG_STAGED=FAIL reason=COPY_FAILED"
+            return 1
+        fi
+    fi
+    if [ -f "$VOLUME/config.ini" ]; then
+        if cp "$VOLUME/config.ini" "$RUNTIME_STAGE/config.ini" 2>/dev/null &&
+           cmp -s "$VOLUME/config.ini" "$RUNTIME_STAGE/config.ini"; then
+            echo "CONFIG_STAGED=PASS path=/mnt/app/root/carplay-altscreen/config.ini"
+        else
+            rm -f "$RUNTIME_STAGE/config.ini" 2>/dev/null || true
+            echo "CONFIG_STAGED=SKIP reason=COPY_FAILED (built-in defaults until the next boot sync)"
+        fi
+    fi
+    if [ -d "$VOLUME/RGI" ]; then
+        if ensure_dirs "$RUNTIME_STAGE/RGI" && cp -R "$VOLUME/RGI/." "$RUNTIME_STAGE/RGI/" 2>/dev/null; then
+            echo "RGI_PACKS_STAGED=PASS path=/mnt/app/root/carplay-altscreen/RGI"
+        else
+            rm -rf "$RUNTIME_STAGE/RGI" 2>/dev/null || true
+            echo "RGI_PACKS_STAGED=SKIP reason=COPY_FAILED (the boot sync retries)"
+        fi
+    fi
+    # Resolve the config modules once inside the staged runtime, so the first
+    # boot after INSTALL already has every state/<module>.conf (the hook reads
+    # card.conf / screen.conf at the first CarPlay connection, which can come
+    # before the boot sync has found the SD card).  Pack paths are written as
+    # their published location.  Best-effort: the boot run redoes all of it.
+    if ALT111_RUNTIME_DIR="$RUNTIME_STAGE" ALT111_RGI_PUBLISH_DIR="$RUNTIME_ROOT/RGI" \
+       ALT111_CONFIG_SOURCE=install ALT111_MIRROR_TMP_ROOT="$(p /tmp)" \
+       /bin/sh "$RUNTIME_STAGE/bin/mirror/altscreen_config.sh" resolve; then
+        echo "CONFIG_RESOLVED=PASS path=/mnt/app/root/carplay-altscreen/state"
+    else
+        echo "CONFIG_RESOLVED=SKIP reason=RESOLVE_FAILED (the boot run writes the state files)"
+    fi
     printf '%s\n' 'owner=MMI-Cockpit-Carplay' 'mode=carplay-private111-direct-display-v3.5' > "$RUNTIME_STAGE/bin/mirror/$MIRROR_OWNER" || return 1
     printf '%s\n' 'owner=MMI-Cockpit-Carplay' 'runtime=carplay-altscreen' > "$RUNTIME_STAGE/$RUNTIME_OWNER" || {
         rm -rf "$RUNTIME_STAGE" 2>/dev/null || true
@@ -653,8 +696,6 @@ case "$CMD" in
     echo "PACKAGE_PREFLIGHT=PASS production_changed=NO"
     ;;
   install)
-    case "${ALTS_INSTALL_RGI_MODE:-WITH}" in NO|WITH) ;; *) fail "invalid RGI install mode" ;; esac
-    case "${ALTS_INSTALL_CARD_MODE:-NO}" in NO|WITH) ;; *) fail "invalid card install mode" ;; esac
     restore_transaction_active && fail "restore transaction is active; recover/finish RESTORE ORIGINAL before INSTALL"
     install_transaction_cleanup_terminal
     if install_transaction_active && [ "${ALTS_INSTALL_TXN_ACTIVE:-0}" != 1 ]; then

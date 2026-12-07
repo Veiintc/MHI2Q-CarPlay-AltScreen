@@ -8,6 +8,18 @@ set -u
 COMMIT_DURABLE=0
 
 ensure_dirs(){ for d in "$@"; do [ -d "$d" ] || mkdir -p "$d" || return 1; done; }
+# Backup member name of a stock path ("/" -> "_"), pure shell: the car's tr
+# (/mnt/app/armle/usr/bin/tr) intermittently dies with SIGSEGV.
+alts_files_key(){
+  alts_fk_rest=$1; alts_fk_out=
+  while :; do
+    case "$alts_fk_rest" in
+      */*) alts_fk_out="$alts_fk_out${alts_fk_rest%%/*}_"; alts_fk_rest=${alts_fk_rest#*/} ;;
+      *) alts_fk_out="$alts_fk_out$alts_fk_rest"; break ;;
+    esac
+  done
+  printf '%s\n' "$alts_fk_out"
+}
 
 SD_CANDIDATES="/net/mmx/fs/sda0 /net/mmx/fs/sda1 /net/mmx/fs/sdb0 /net/mmx/fs/sdb1 /fs/sda0 /fs/sda1 /fs/sdb0 /fs/sdb1"
 
@@ -110,6 +122,13 @@ APPLY="$VOLUME/Toolbox/scripts/altscreen_restore_apply.sh"
 INSTALL_TXN_HELPER="$VOLUME/Toolbox/scripts/altscreen_install_transaction.sh"
 INSTALL_TXN="$SD/install-transaction/active"
 NATIVE="$BACKUP/original"
+# V4.0 in-car redundant stock-backup copy. When the SD backup is lost/damaged the
+# SD copy is rehydrated from the car eMMC so RESTORE still has a trusted source;
+# on success the in-car copy is removed so no residue is left on the OEM part.
+INCAR_HELPER="$VOLUME/Toolbox/scripts/altscreen_incar_backup.sh"
+INCAR_ROOT="$(p /mnt/boardbook/altscreenbackup)"
+INCAR_OK=0
+if [ -f "$INCAR_HELPER" ]; then . "$INCAR_HELPER" && INCAR_OK=1; fi
 RUNTIME="$(p /mnt/app/root/carplay-altscreen)"; STAGE="$(p /mnt/app/root/.carplay-altscreen.new)"; PREV="$(p /mnt/app/root/.carplay-altscreen.previous)"
 SI="$(p /mnt/system/etc/eso/production/smartphone_integrator.json)"; DIO="$(p /mnt/system/etc/eso/production/dio_manager.json)"; PF="$(p /mnt/system/etc/pf.conf)"
 PF_DIR="$(p /mnt/system/etc)"
@@ -119,6 +138,10 @@ if ! ensure_dirs "$SD/logs" "$SD/restore-transaction"; then
   emit_sd_diagnostics
   exit 1
 fi
+# Ring at 8 MiB: the current journal plus one previous (.1) stay within 16 MiB
+# (user decision 2026-11-05).  The SD card supports rename.
+txn_log_bytes=$(wc -c < "$LOG" 2>/dev/null | awk '{ print $1 + 0 }')
+if [ "${txn_log_bytes:-0}" -ge 8388608 ]; then rm -f "$LOG.1" 2>/dev/null; mv -f "$LOG" "$LOG.1" 2>/dev/null || true; fi
 if ! (printf '' >> "$LOG") 2>/dev/null; then
   echo "RESTORE=REFUSED reason=SD_LOG_NOT_WRITABLE production_changed=NO"
   emit_sd_diagnostics
@@ -225,18 +248,24 @@ preflight_startup(){
   return 0
 }
 
-dir_manifest(){
+# Build a complete manifest or fail; never hide find/sort/read errors in a pipe.
+# Parameters: source directory, output manifest. Returns: zero only on full scan.
+dir_manifest() (
   src=$1; out=$2
-  if [ ! -d "$src" ]; then printf '' > "$out"; return 0; fi
+  [ -d "$src" ] && [ ! -L "$src" ] || return 1
+  list="$out.list"
+  trap 'rm -f "$list" "$list.raw" "$list.raw.err"' 0
+  list_snapshot_tree "$src" f "$list.raw" || return 1
+  sort "$list.raw" > "$list" || return 1
   (
     cd "$src" || exit 1
-    find . -type f -print 2>/dev/null | sort | while IFS= read -r rel; do
-      [ -f "$rel" ] || continue
+    while IFS= read -r rel; do
+      [ -f "$rel" ] && [ ! -L "$rel" ] || exit 1
       sum=$(cksum < "$rel") || exit 1
-      printf '%s|%s\n' "$rel" "$sum"
-    done
+      printf '%s|%s\n' "$rel" "$sum" || exit 1
+    done < "$list"
   ) > "$out"
-}
+)
 same_dir_exact(){
   a=$1; b=$2
   ma="$TXN/.restore_manifest_a"; mb="$TXN/.restore_manifest_b"
@@ -376,10 +405,23 @@ restore_dir(){
     tmp="${dst}.restore.new"
     rm -rf "$tmp" 2>/dev/null || true
     ensure_dirs "$tmp" || return 1
-    cp -R "$src/." "$tmp/" || return 1
+    # Keep helper variables in a subshell; reuse the verified FAT fallback.
+    ( copy_snapshot_tree "$src" "$tmp" ) || return 1
     same_dir_exact "$src" "$tmp" || { rm -rf "$tmp" 2>/dev/null || true; return 1; }
-    rm -rf "$dst" 2>/dev/null || { rm -rf "$tmp" 2>/dev/null || true; return 1; }
-    mv "$tmp" "$dst"
+    previous="${dst}.rollback.previous"
+    # An earlier interrupted publication can leave previous without dst.
+    if [ -e "$previous" ] && [ ! -e "$dst" ]; then
+      mv "$previous" "$dst" || return 1
+    fi
+    [ ! -e "$previous" ] || rm -rf "$previous" || return 1
+    if [ -e "$dst" ]; then mv "$dst" "$previous" || return 1; fi
+    if mv "$tmp" "$dst"; then
+      sync || return 1
+      rm -rf "$previous" || return 1
+    else
+      [ ! -e "$previous" ] || mv "$previous" "$dst" || return 1
+      return 1
+    fi
   else
     rm -rf "$dst" 2>/dev/null || return 1
   fi
@@ -697,6 +739,10 @@ recover_stale(){
     log "STALE_RESTORE_TRANSACTION=RECOVERED production_changed=RECOVERY_TO_PRE_RESTORE"
     return 0
   fi
+  if [ -f "$TXN/APPLYING" ] || [ -f "$TXN/ROLLBACK_INCOMPLETE" ]; then
+    log "TRANSACTION_RECOVERY=REFUSED reason=PREPARED_MARKER_MISSING recovery_required=YES transaction_retained=$TXN"
+    return 1
+  fi
   # No PREPARED marker means the previous run never reached the first production
   # mutation. It is safe to discard this incomplete SD-only snapshot.
   log "STALE_RESTORE_TRANSACTION=INCOMPLETE_PREPARE action=CLEANUP production_changed=NO"
@@ -779,11 +825,32 @@ case "$ALTS_PREVIOUS" in
         fi
       fi
       if [ "$RESCUE_RESTORE" != 1 ]; then
+        # Already stock: remove any in-car backup residue on the OEM partition.
+        [ "$INCAR_OK" = 1 ] && incar_remove "$INCAR_ROOT" || true
         trap - 1 2 15
         exit 0
       fi
     fi ;;
 esac
+# The car is not clean, so a stock backup is required. Prefer the SD copy; if it
+# is missing or damaged, rehydrate it from the in-car eMMC copy before the
+# controller reads it. If neither exists, the usual precheck reports no backup.
+if [ "$INCAR_OK" = 1 ]; then
+  if incar_valid "$BACKUP"; then
+    log "BACKUP_SOURCE=SD available=YES"
+  elif incar_valid "$INCAR_ROOT" || incar_valid "${INCAR_ROOT}.previous"; then
+    INCAR_SOURCE="$INCAR_ROOT"
+    incar_valid "$INCAR_SOURCE" || INCAR_SOURCE="${INCAR_ROOT}.previous"
+    log "BACKUP_SOURCE=INCAR_FALLBACK sd_backup=MISSING_OR_DAMAGED action=REHYDRATE_TO_SD path=$INCAR_SOURCE"
+    if incar_rehydrate "$INCAR_SOURCE" "$BACKUP"; then
+      log "BACKUP_REHYDRATE=PASS from=$INCAR_SOURCE to_sd=YES"
+    else
+      log "BACKUP_REHYDRATE=FAIL reason=copy_or_verify_failed from=$INCAR_ROOT"
+    fi
+  else
+    log "BACKUP_SOURCE=NONE sd=MISSING_OR_DAMAGED incar=MISSING_OR_DAMAGED"
+  fi
+fi
 preflight_startup || fail "startup restore preflight failed"
 run_detail /bin/sh "$CONTROLLER" restore-precheck || fail "native/runtime restore precheck failed"
 log "RESTORE_PREFLIGHT=PASS hmi=PROJECT_OWNED_DELETE startup=SAFE native_runtime=SAFE production_changed=NO"
@@ -803,7 +870,7 @@ while IFS= read -r rel; do
     /eso/bin/apps/dio_manager|/mnt/app/eso/bin/apps/dio_manager|/eso/lib/libairplay.so|/armle/usr/lib/libNmeBaseClasses.so|/mnt/app/armle/usr/lib/libNmeBaseClasses.so|/eso/lib/libNmeBaseClasses.so|/mnt/system/etc/eso/production/smartphone_integrator.json|/mnt/system/etc/eso/production/dio_manager.json) ;;
     *) fail "unexpected path in trusted native manifest: $rel" ;;
   esac
-  src="$NATIVE/files/$(echo "$rel" | tr '/' '_')"
+  src="$NATIVE/files/$(alts_files_key "$rel")"
   dst="$(p "$rel")"
   [ -f "$src" ] && same "$src" "$dst" || fail "trusted native file verification failed: $rel"
   NATIVE_COUNT=$((NATIVE_COUNT + 1))
@@ -881,6 +948,9 @@ if [ "$RESCUE_RESTORE" = 1 ]; then
 fi
 log "RESTORE=PASS transaction=COMMITTED persistent_state=PRE_INSTALL reboot_required=YES"
 log "IMPORTANT=DO_NOT_TEST_CARPLAY_BEFORE_FULL_MMI_REBOOT"
+# Uninstall is complete and stock state is verified; drop the car-internal backup
+# copy so no residue is left on the OEM partition. Best-effort, post-commit.
+[ "$INCAR_OK" = 1 ] && incar_remove "$INCAR_ROOT" || true
 rm -rf "$TXN" 2>/dev/null || log "WARN: committed transaction retained; next run will clean it"
 sync >/dev/null 2>&1 || log "WARN: committed restore transaction cleanup was not durably synced; terminal COMMITTED residue is safe"
 trap - 1 2 15

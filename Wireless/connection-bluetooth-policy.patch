@@ -1,0 +1,101 @@
+--- a/hook/wireless/iap_channel.c
++++ b/hook/wireless/iap_channel.c
+@@ -45,4 +45,5 @@
+ #include <poll.h>
+ #include <pthread.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -304,4 +305,5 @@
+     uint32_t rx_from_phone_count;
+     /* Deferred disableBluetooth captured before iAPChannel reached tx>0 && rx>0. */
++    int allow_disable_bt;
+     int pending_disable_bt;
+     uint32_t disable_bt_flags;
+@@ -926,6 +928,30 @@
+ }
+
++/* The HMI helper writes literal presets atomically. Absent or unreadable
++ * settings keep the pairing transport available. Read before taking locks. */
++static int read_disable_bluetooth_setting(void)
++{
++    FILE *config = fopen("/mnt/app/root/carplay-altscreen/menu.ini", "r");
++    if (!config) return 0;
++    const char key[] = "connection.disconnect_bluetooth=";
++    char line[256];
++    int enabled = 0, lines = 0;
++    while (lines++ < 512 && fgets(line, sizeof(line), config)) {
++        size_t length = strlen(line);
++        if (length == sizeof(line) - 1 && line[length - 1] != '\n') {
++            enabled = 0;
++            break;
++        }
++        line[strcspn(line, "\r\n")] = 0;
++        if (strncmp(line, key, sizeof(key) - 1) == 0)
++            enabled = strcmp(line + sizeof(key) - 1, "true") == 0;
++    }
++    if (ferror(config)) enabled = 0;
++    fclose(config);
++    return enabled;
++}
++
+ /* Caller MUST hold g_lifecycle_lock AND g_lock. Returns holding both. */
+-static int ensure_worker_started_locked(void *session)
++static int ensure_worker_started_locked(void *session, int allow_disable_bt)
+ {
+     if (g_ch.active && g_ch.thread_created && g_ch.session == session) return 0;
+@@ -944,4 +970,5 @@
+     g_ch.stop = 0;
+     g_ch.session = icf.retain(session);
++    g_ch.allow_disable_bt = allow_disable_bt;
+     g_ch.record_seen = 0;
+     g_ch.record_at_ms = 0;
+@@ -1059,7 +1086,8 @@
+         }
+         if (feature_merged) {
++            int allow_disable_bt = read_disable_bluetooth_setting();
+             pthread_mutex_lock(&g_lifecycle_lock);
+             pthread_mutex_lock(&g_lock);
+-            if (ensure_worker_started_locked(setup->session) == 0) {
++            if (ensure_worker_started_locked(setup->session, allow_disable_bt) == 0) {
+                 g_negotiated_session = setup->session;
+                 LOG_INFO(LOG_MODULE, "control SETUP: enabledFeatures += iAPChannel session=%p gen=%u",
+@@ -1099,8 +1127,9 @@
+     }
+
++    int allow_disable_bt = read_disable_bluetooth_setting();
+     uint32_t gen = 0;
+     pthread_mutex_lock(&g_lifecycle_lock);
+     pthread_mutex_lock(&g_lock);
+-    if (ensure_worker_started_locked(setup->session) != 0) {
++    if (ensure_worker_started_locked(setup->session, allow_disable_bt) != 0) {
+         if (g_negotiated_session == setup->session) g_negotiated_session = NULL;
+         pthread_mutex_unlock(&g_lock);
+@@ -1190,5 +1219,5 @@
+
+     if (strcmp(cmd, "disableBluetooth") == 0) {
+-        int ready = 0;
++        int ready = 0, allowed = 0;
+         int active = 0, dconn = 0;
+         uint32_t tx_ok = 0, rx_cnt = 0;
+@@ -1202,6 +1231,7 @@
+         tx_ok = g_ch.tx_ok_count;
+         rx_cnt = g_ch.rx_from_phone_count;
+-        ready = active && dconn && tx_ok > 0 && rx_cnt > 0;
+-        if (!ready && active) {
++        allowed = active && g_ch.allow_disable_bt;
++        ready = allowed && dconn && tx_ok > 0 && rx_cnt > 0;
++        if (allowed && !ready) {
+             drop_qual = g_ch.disable_bt_qual;
+             drop_params = g_ch.disable_bt_params;
+@@ -1223,7 +1253,7 @@
+         if (!ready) {
+             LOG_WARN(LOG_MODULE,
+-                     "%s disableBluetooth (iAPChannel not proven active=%d daemon=%d tx=%u rx=%u; keeping BT RFCOMM)",
+-                     active ? "deferring" : "suppressing",
+-                     active, dconn, tx_ok, rx_cnt);
++                     "%s disableBluetooth (policy=%d active=%d daemon=%d tx=%u rx=%u; keeping BT RFCOMM)",
++                     allowed ? "deferring" : "suppressing",
++                     allowed, active, dconn, tx_ok, rx_cnt);
+             control->handled = 1;
+             control->result = 0;

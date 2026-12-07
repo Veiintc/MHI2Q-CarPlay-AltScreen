@@ -10,7 +10,7 @@ PIDFILE=$TMP_ROOT/altscreen_rgi_supervisor.pid
 CHILDFILE=$TMP_ROOT/altscreen_rgi_renderer.pid
 LOG=$TMP_ROOT/maneuver_render.log
 DISABLED=$TMP_ROOT/mmi-rgi.disabled
-PERSISTENT_DISABLED=$HERE/../../state/rgi.disabled
+RGI_STATE=${ALT111_RGI_STATE:-$HERE/../../state/rgi.conf}
 STOP=$TMP_ROOT/altscreen_mirror.stop.requested
 MAX_RESTARTS=${RGI_MAX_RESTARTS:-3}
 if [ -d /proc/boot ] && [ -d /mnt/app ]; then
@@ -30,10 +30,23 @@ if ! printf '' >> "$LOG"; then
   exit 2
 fi
 case "$MAX_RESTARTS" in ''|*[!0-9]*) log "RGI_SUPERVISOR=FAIL reason=invalid_restart_limit"; exit 2 ;; esac
-if [ -f "$PERSISTENT_DISABLED" ] || [ -f "$DISABLED" ]; then
-  log "RGI_SUPERVISOR=DISABLED install_mode=NO"
+# V4.1: the RGI config module (altscreen_config_rgi.sh, run by altscreen_config.sh
+# just before it execs this script) decides whether RGI draws and already synced
+# the SD packs into the car.  A missing or incomplete state file means off.
+rgi_mode() {
+  [ -f "$RGI_STATE" ] || return 0
+  awk -F= 'NF { last = $0 } $1 == "mode" { m = $2 } END { if (last == "eof=1") print m }' "$RGI_STATE" 2>/dev/null || true
+}
+if [ -f "$DISABLED" ]; then
+  log "RGI_SUPERVISOR=DISABLED reason=withdrawn"
   exit 0
 fi
+RGI_MODE=$(rgi_mode) || RGI_MODE=""
+case "$RGI_MODE" in
+  ''|off)
+    log "RGI_SUPERVISOR=DISABLED reason=${RGI_MODE:-no_state} state=$RGI_STATE"
+    exit 0 ;;
+esac
 [ -x "$BIN" ] || { log "RGI_SUPERVISOR=FAIL reason=missing_renderer path=$BIN"; exit 2; }
 if [ "${1:-}" != --lease-held ]; then
   log "RGI_SUPERVISOR=ATTEMPT renderer=$BIN lease=kernel_socket no_tmp_directory=1"
@@ -74,7 +87,7 @@ epoch_seconds() {
   printf 'd:%s\n' "$value"
 }
 log "RGI_SUPERVISOR=STARTED owner=$OWNER restart_limit=$MAX_RESTARTS"
-while [ ! -f "$PERSISTENT_DISABLED" ] && [ ! -f "$DISABLED" ] && [ ! -f "$STOP" ]; do
+while [ ! -f "$DISABLED" ] && [ ! -f "$STOP" ]; do
   started=$(epoch_seconds) || started=""
   (cd "${BIN%/*}" && LD_PRELOAD= exec "$BIN") >> "$LOG" 2>&1 &
   child=$!
@@ -83,7 +96,7 @@ while [ ! -f "$PERSISTENT_DISABLED" ] && [ ! -f "$DISABLED" ] && [ ! -f "$STOP" 
   wait "$child" || rc=$?
   child=""
   rm -f "$CHILDFILE"
-  [ ! -f "$PERSISTENT_DISABLED" ] && [ ! -f "$DISABLED" ] && [ ! -f "$STOP" ] || break
+  [ ! -f "$DISABLED" ] && [ ! -f "$STOP" ] || break
   ended=$(epoch_seconds) || ended=""
   elapsed=unknown
   if [ -n "$started" ] && [ -n "$ended" ] && [ "${started%%:*}" = "${ended%%:*}" ] && [ "${ended#*:}" -ge "${started#*:}" ]; then
@@ -97,7 +110,7 @@ while [ ! -f "$PERSISTENT_DISABLED" ] && [ ! -f "$DISABLED" ] && [ ! -f "$STOP" 
     # kernel lease, then retry slowly instead of abandoning this whole boot.
     log "RGI_SUPERVISOR=RESTART_LIMIT action=COOLDOWN_RETRY seconds=60"
     cooldown=0
-    while [ "$cooldown" -lt 60 ] && [ ! -f "$STOP" ] && [ ! -f "$DISABLED" ] && [ ! -f "$PERSISTENT_DISABLED" ]; do
+    while [ "$cooldown" -lt 60 ] && [ ! -f "$STOP" ] && [ ! -f "$DISABLED" ]; do
       sleep 1
       cooldown=$((cooldown+1))
     done

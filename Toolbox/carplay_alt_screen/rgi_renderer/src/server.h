@@ -37,6 +37,9 @@ void cr_server_send_heartbeat(void);
  * reconnects after the renderer is already ready, the events are replayed
  * immediately on the new socket. */
 void cr_server_mark_ready(void);
+/* Cache layout and publish after READY, including every reconnect.
+ * Parameter: complete 46-byte EVT_RGI_LAYOUT payload. Returns nothing. */
+void cr_server_set_rgi_layout(const uint8_t payload[46]);
 void cr_server_mark_frame_ready(void);
 /* Forget pixel readiness after the peer/session disappears.  READY remains
  * process-sticky, but FRAME_READY must be earned by a new successful swap. */

@@ -213,6 +213,7 @@ static int g_fb_w = 640, g_fb_h = 400;
 static int g_win_w = 640, g_win_h = 400;  /* actual window buffer size (pre-SSAA) */
 float g_3d_offset_adjust = -0.10f;  /* extra Y offset in 3D mode (tuned) */
 static float g_z_bias = 0.0f;
+static int g_card_overlay_active;
 
 /* Mask cache dirty flag */
 static int g_masks_dirty = 1;
@@ -481,6 +482,9 @@ static const char *k_flat_frag_body =
     "    gl_FragColor=texture2D(u_tex,v_uv);\n"
     "    gl_FragColor.a*=u_global_alpha; return;\n"
     "  }\n"
+    "  if (u_mode > 4.5) {\n"
+    "    gl_FragColor=texture2D(u_tex,v_uv)*u_color; return;\n"
+    "  }\n"
     "  gl_FragColor=u_color;\n"
     "  if (u_entry_fade.w > 0.0)\n"
     "    gl_FragColor.a*=smoothstep(0.0,1.0,(dot(v_world_pos.xz,u_entry_fade.xy)+u_entry_fade.z)*u_entry_fade.w);\n"
@@ -614,8 +618,8 @@ void vb_flush(float r, float g, float b, float a) {
     if (g_vcount == 0) return;
     if (g_active_pass==PASS_FLAT) {
         glUniform4f(g_flat_color,r,g,b,a);
-        glUniform1f(g_flat_zbias,g_z_bias);
-        g_z_bias+=Z_BIAS_STEP;
+        glUniform1f(g_flat_zbias,g_card_overlay_active?0:g_z_bias);
+        if(!g_card_overlay_active)g_z_bias+=Z_BIAS_STEP;
         glVertexAttribPointer(g_flat_attr_pos,3,GL_FLOAT,GL_FALSE,24,g_vbuf);
         glVertexAttribPointer(g_flat_attr_uv,3,GL_FLOAT,GL_FALSE,24,g_vbuf+3);
         glEnableVertexAttribArray(g_flat_attr_pos);
@@ -1386,6 +1390,7 @@ void render_get_content_framing(float *x,float *y,float *dolly) {
 }
 
 void render_begin_overlay(cr_rect_t clip) {
+    g_card_overlay_active=1;
     float identity[16]={0};
     identity[0]=identity[5]=identity[10]=identity[15]=1;
     use_flat_program(3.0f);
@@ -1422,9 +1427,43 @@ void render_overlay_mesh(const float *xy,int count,float x,float y,
 }
 
 void render_end_overlay(void) {
+    g_card_overlay_active=0;
     glDisable(GL_SCISSOR_TEST);
     use_lit_program();
     glEnable(GL_DEPTH_TEST);
+}
+
+unsigned render_rgi_texture(int w,int h,const unsigned char *rgba) {
+    GLuint tex=0;unsigned char *empty=NULL;
+    if(w<1||h<1||w>2048||h>2048)return 0;
+    if(!rgba){empty=(unsigned char *)calloc((size_t)w*h,4);if(!empty)return 0;rgba=empty;}
+    glGenTextures(1,&tex);glBindTexture(GL_TEXTURE_2D,tex);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    free(empty);if(glGetError()!=GL_NO_ERROR){glDeleteTextures(1,&tex);tex=0;}return tex;
+}
+void render_rgi_texture_delete(unsigned texture){GLuint t=texture;if(t)glDeleteTextures(1,&t);}
+void render_rgi_texture_update(unsigned texture,int x,int y,int w,int h,const unsigned char *rgba){
+    glBindTexture(GL_TEXTURE_2D,texture);glTexSubImage2D(GL_TEXTURE_2D,0,x,y,w,h,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
+}
+void render_rgi_quad(unsigned texture,float x,float y,float w,float h,float u0,float v0,float u1,float v1,float r,float g,float b,float a,int cw,int ch){
+    float identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    if(!texture||cw<=0||ch<=0||w<=0||h<=0||a<=0)return;
+    float l=2*x/cw-1,t=1-2*y/ch,rr=2*(x+w)/cw-1,bb=1-2*(y+h)/ch;
+    glDisable(GL_DEPTH_TEST);use_flat_program(5.0f);
+    glUniformMatrix4fv(g_flat_mvp,1,GL_FALSE,identity);glUniform4f(g_flat_color,r,g,b,a);
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,texture);
+    glUniform1i(g_flat_tex,0);vb_reset();
+    vb_v(l,t,0,u0,v0,0);vb_v(rr,t,0,u1,v0,0);vb_v(rr,bb,0,u1,v1,0);
+    vb_v(l,t,0,u0,v0,0);vb_v(rr,bb,0,u1,v1,0);vb_v(l,bb,0,u0,v1,0);
+    /* vb_flush supplies tint through the flat-program color uniform. */
+    vb_flush(r,g,b,a);
+    /* Card shapes share the screen-space overlay pass after sprites. */
+    use_flat_program(3.0f);
+    glUniformMatrix4fv(g_flat_mvp,1,GL_FALSE,identity);
 }
 
 void render_overlay_cutout(cr_rect_t area,float fx,float fy,float alpha) {

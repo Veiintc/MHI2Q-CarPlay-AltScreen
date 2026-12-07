@@ -1,5 +1,7 @@
 package com.luka.carplay.routeguidance;
 
+import com.luka.carplay.framework.CrashTrace;
+
 import java.io.DataInputStream;
 import java.io.BufferedInputStream;
 import java.io.IOException;
@@ -17,10 +19,14 @@ final class VCTextData {
     }
 
     static VCTextData get() { return Holder.DATA; }
+    /** V4.1 reconstructed VCTextData behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private VCTextData() {
+      this(openTraced());
+      CrashTrace.step("VC_TEXT load end advances=" + this.advances.length);
+   }
 
-    private VCTextData() {
-        this(VCTextData.class.getResourceAsStream("vc-text.bin"));
-    }
 
     VCTextData(InputStream raw) {
         if (raw == null) throw new IllegalStateException("Missing embedded VC text data");
@@ -120,4 +126,15 @@ final class VCTextData {
     boolean covered(int cp) {
         return (props(cp) & 65536) != 0 || range(advances, cp, -1) >= 0;
     }
+
+
+    /** V4.1 reconstructed openTraced behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private static InputStream openTraced() {
+      CrashTrace.step("VC_TEXT load begin");
+      return (com.luka.carplay.routeguidance.VCTextData.class)
+         .getResourceAsStream("vc-text.bin");
+   }
+
 }

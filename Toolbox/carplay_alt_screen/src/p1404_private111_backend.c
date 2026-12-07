@@ -81,6 +81,14 @@ typedef int  (*f_socket_accept_t)(int listener_fd, int timeout_seconds,
 typedef int  (*f_net_socket_create_native_t)(void **out_net_socket, int native_fd);
 /* Stock NetSocket_Delete returns OSStatus even though cleanup ignores it. */
 typedef int  (*f_net_socket_delete_t)(void *net_socket);
+#ifdef ALTSCREEN_P1002_WIRELESS
+/* The wireless preload keys the reader by receiver and stream connection ID. */
+typedef int (*f_wireless_process_frames_t)(void *receiver, uint64_t connection_id,
+                                           void *screen_session, void *net_socket,
+                                           int timeout_seconds);
+static f_wireless_process_frames_t wireless_process_frames;
+#endif
+
 typedef int  (*f_process_frames_t)(void *screen_session, void *net_socket,
                                    int timeout_seconds);
 typedef int  (*f_send_loopback_t)(int fd, const void *buffer, size_t length);
@@ -535,6 +543,13 @@ static int prepare_start_context(void *receiver,
     if (!receiver || !screen_session || !alt_descriptor || !connection_id_out ||
         !be.derive_screen || !be.set_security) return 0;
     if (!read_stream_connection_id(alt_descriptor, &connection_id)) return 0;
+#ifdef ALTSCREEN_P1002_WIRELESS
+    /* The paired reader authenticates and decrypts complete frames before stock
+     * parses them. Leave the native ScreenSession's legacy AES disabled. */
+    if (!wireless_process_frames) return 0;
+    *connection_id_out = connection_id;
+    return 1;
+#endif
 
     /* Stock SetSecurityInfo stores the negotiated key here. The derive
      * routine reads it twice and returns void (r0 is left by free()). */
@@ -622,6 +637,12 @@ static int prepare_setup(void *receiver,
                       receiver, session, (unsigned)port);
         goto listener_ready;
     }
+#ifdef ALTSCREEN_P1002_WIRELESS
+    /* The wireless overlay opens TCP 6031 on uap0. The wired dynamic fallback
+     * only changes carplay0, and would advertise an unreachable port here. */
+    altscreen_log("ERROR PHASE=STREAM_111_WLAN_LISTENER port=6031 fixed_listener_unavailable=1");
+    goto fail_local;
+#endif
     altscreen_log("WARN PHASE=STREAM_111_DATA_PORT receiver=%p session=%p mode=dynamic_fallback fixed_port=%u static_rule=%d reason=%s",
                   receiver, session, (unsigned)P1404_ALT111_FIXED_DATA_PORT, static_rule,
                   static_rule ? "fixed_port_unavailable" : "static_rule_not_loaded");
@@ -694,6 +715,9 @@ static void *private111_worker(void *arg) {
     int terminal_phase = ALT111_W_FAILED;
     int process_stop_requested = 0;
     unsigned accept_attempt = 0;
+#ifdef ALTSCREEN_P1002_WIRELESS
+    uint64_t connection_id = 0;
+#endif
     struct altscreen_ctx state_snap;
     uint32_t state_id = 0, generation = 0;
 
@@ -703,6 +727,9 @@ static void *private111_worker(void *arg) {
         receiver = p->receiver;
         session = p->session;
         listener = p->listen_fd;
+#ifdef ALTSCREEN_P1002_WIRELESS
+        connection_id = p->connection_id;
+#endif
         p->phase = ALT111_W_ACCEPTING;
     }
     pairs_unlock();
@@ -894,7 +921,12 @@ static void *private111_worker(void *arg) {
                   receiver, state_id, generation, session, stream, net_socket,
                   process_timeout_seconds);
     p1404_cockpit_native_processing(receiver, stream, 1);
+#ifdef ALTSCREEN_P1002_WIRELESS
+    rc = wireless_process_frames(receiver, connection_id, session, net_socket,
+                                 process_timeout_seconds);
+#else
     rc = be.process_frames(session, net_socket, process_timeout_seconds);
+#endif
     /* Freeze the exit reason before StopSession/detach can trigger teardown.
      * A later stop request must not turn a transport failure into normal DONE. */
     process_stop_requested = pair_stop_requested(p);
@@ -1227,6 +1259,14 @@ int p1404_private111_backend_install(void) {
     be.connect_fn = (f_connect_t)dlsym(RTLD_DEFAULT, "connect");
     be.close_fn = (f_close_t)dlsym(RTLD_DEFAULT, "close");
 
+#ifdef ALTSCREEN_P1002_WIRELESS
+    wireless_process_frames = (f_wireless_process_frames_t)dlsym(
+        RTLD_DEFAULT, "p1002_wireless_alt111_process_frames");
+    if (!wireless_process_frames) {
+        altscreen_log("PHASE=PRIVATE111_BACKEND_NOT_READY reason=WLAN_READER_UNAVAILABLE");
+        return 0;
+    }
+#endif
     if (!backend_runtime_prereqs_ready()) {
         altscreen_log("PHASE=PRIVATE111_BACKEND_NOT_READY reason=RUNTIME_PREREQ_INCOMPLETE cfBridge=%d stockHelpers=%d threadHelpers=%d",
                       alt_airplay_private_cf_ready(),

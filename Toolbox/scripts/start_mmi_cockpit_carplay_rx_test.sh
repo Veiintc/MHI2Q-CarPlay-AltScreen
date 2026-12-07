@@ -534,8 +534,9 @@ fi
 system_space_snapshot start_after_publish
 
 rm -f "$DEVICE_ROOT/tmp/mmi-rgi.stopped" "$DEVICE_ROOT/tmp/altscreen_mirror.stop.requested" 2>/dev/null || fail "cannot reset display lifecycle"
-# /tmp/mmi-rgi.disabled is RESTORE's runtime withdrawal. NO RGI is the persistent
-# state/rgi.disabled: renderer off, road + ETA kept in the stock lower bar.
+# /tmp/mmi-rgi.disabled is RESTORE's runtime withdrawal. RGI off is the persistent
+# state/rgi.disabled (written at boot from config.ini / custom RGI packs):
+# renderer off, road + ETA kept in the stock lower bar.
 rm -f "$DEVICE_ROOT/tmp/mmi-rgi.disabled" || fail "cannot reset RGI lifecycle"
 if [ -f "$STATE/rgi.disabled" ]; then
     echo "INSTALL_RGI_MODE=NO lower_bar=ROAD_ETA_TEXT_ONLY"

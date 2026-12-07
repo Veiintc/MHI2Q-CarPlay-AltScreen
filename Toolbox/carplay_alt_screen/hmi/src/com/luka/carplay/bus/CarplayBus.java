@@ -14,6 +14,9 @@
  */
 package com.luka.carplay.bus;
 
+import com.luka.carplay.framework.CrashTrace;
+import com.luka.carplay.framework.ElapsedClock;
+
 import com.luka.carplay.framework.Log;
 
 import java.io.DataInputStream;
@@ -516,25 +519,59 @@ public final class CarplayBus {
             synchronized (lock) { if (sock == owned) closeConnectionLocked("reader exit"); }
         }
     }
+    /** V4.1 reconstructed dispatch behavior.
+     * Parameters: int,Socket,int,int,byte[],int. Returns: as declared; void methods update module state.
+     */
+private boolean dispatch(int var1, Socket var2, int var3, int var4, byte[] var5, int var6) {
+      synchronized (this.dispatchLock) {
+         CarplayBus.Listener var8;
+         synchronized (this.lock) {
+            if (!this.isCurrentRun(var1) || this.sock != var2) {
+               return false;
+            }
 
-    private boolean dispatch(int lifecycle, Socket owned, int type, int flags, byte[] payload, int len) {
-        synchronized (dispatchLock) {
-            Listener l;
-            synchronized (lock) {
-                if (!isCurrentRun(lifecycle) || sock != owned) return false;
-                if (type < 0 || type >= MAX_TYPES) return true;
-                l = listeners[type];
-                if (l != null) unheard[type] = null;                   /* newer than a held one */
-                else if ((flags & FLAG_STICKY) != 0)
-                    unheard[type] = new Object[] { new Integer(flags), payload };
+            if (var3 < 0 || var3 >= 288) {
+               return true;
             }
-            if (l != null) {
-                try { l.onFrame(type, flags, payload, len); }
-                catch (Throwable t) { Log.w(TAG, "listener 0x" + Integer.toHexString(type) + " threw: " + t); }
+
+            var8 = this.listeners[var3];
+            if (var8 != null) {
+               this.unheard[var3] = null;
+            } else if ((var4 & 1) != 0) {
+               this.unheard[var3] = new Object[]{new Integer(var4), var5};
             }
-            return true;
-        }
-    }
+         }
+
+         if (var8 != null) {
+            boolean var15 = CrashTrace.isEnabled();
+            if (var15) {
+               CrashTrace.step(
+                  "BUS> type=0x"
+                     + Integer.toHexString(var3)
+                     + " flags=0x"
+                     + Integer.toHexString(var4)
+                     + " len="
+                     + var6
+                     + " listener="
+                     + var8.getClass().getName()
+               );
+            }
+
+            try {
+               var8.onFrame(var3, var4, var5, var6);
+            } catch (Throwable var12) {
+               Log.w("Bus", "listener 0x" + Integer.toHexString(var3) + " threw: " + var12);
+            }
+
+            if (var15) {
+               CrashTrace.step("BUS< type=0x" + Integer.toHexString(var3));
+            }
+         }
+
+         return true;
+      }
+   }
+
 
     /* caller holds lock */
     private void closeConnectionLocked(String why) {

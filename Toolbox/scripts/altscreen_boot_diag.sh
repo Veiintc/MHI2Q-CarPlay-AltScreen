@@ -30,6 +30,60 @@ ensure_dirs() {
     done
     return 0
 }
+# BEGIN alts_log_retain
+# alts_log_retain DIR KEEP PREFIX SUFFIX NAME  (same copy in boot_diag, adaptive_diag,
+# console and chain_test_known; tests/test_log_retention.py keeps them identical)
+# Ring retention for an SD log folder (user decision 2026-11-05): NAME, a file or
+# directory just created directly in DIR, becomes the newest entry of DIR.retain
+# and the oldest entries beyond KEEP are deleted.  The car clock stays at 1970, so
+# names do not sort by age; age is the DIR.retain order (a file next to DIR, so
+# DIR holds only logs).  Entries of the family
+# PREFIX*SUFFIX that the list does not name (older versions, other writers) count as
+# older than every listed one, in name order.  Never deletes NAME, anything outside
+# the family, or anything outside DIR.  Prints one LOG_RETAIN summary line.
+alts_log_retain() (
+    rt_dir=$1; rt_keep=$2; rt_pre=$3; rt_suf=$4; rt_name=$5
+    case "$rt_keep" in ''|*[!0-9]*|0) exit 0 ;; esac
+    case "$rt_name" in ''|.|..|*/*) exit 0 ;; esac
+    [ -d "$rt_dir" ] || exit 0
+    rt_list="$rt_dir.retain"
+    rt_order=$( {
+        cat "$rt_list" 2>/dev/null
+        echo "@@ALTS_LISTING@@"
+        for rt_entry in "$rt_dir"/*; do
+            [ -e "$rt_entry" ] && printf '%s\n' "${rt_entry##*/}"
+        done
+    } | awk -v name="$rt_name" -v pre="$rt_pre" -v suf="$rt_suf" '
+        function fam(n) {
+            if (n == "" || n == "." || n == ".." || index(n, "/") > 0) return 0
+            if (pre != "" && index(n, pre) != 1) return 0
+            if (suf == "") return 1
+            return length(n) > length(suf) && substr(n, length(n) - length(suf) + 1) == suf
+        }
+        $0 == "@@ALTS_LISTING@@" { listing = 1; next }
+        !listing { if ($0 != "" && !($0 in known)) { known[$0] = 1; order[++count] = $0 }; next }
+        fam($0) && $0 != name { present[$0] = 1; if (!($0 in known)) print }
+        END { for (i = 1; i <= count; i++) if (order[i] in present) print order[i]; print name }')
+    rt_total=$(printf '%s\n' "$rt_order" | awk 'END { print NR }')
+    rt_drop=$((rt_total - rt_keep))
+    [ "$rt_drop" -gt 0 ] || rt_drop=0
+    rt_removed=0
+    if [ "$rt_drop" -gt 0 ]; then
+        while IFS= read -r rt_old; do
+            case "$rt_old" in ''|.|..|*/*) continue ;; esac
+            [ "$rt_old" != "$rt_name" ] || continue
+            rm -rf "$rt_dir/$rt_old" 2>/dev/null && rt_removed=$((rt_removed + 1))
+        done <<ALTS_RETAIN_EOF
+$(printf '%s\n' "$rt_order" | awk -v d="$rt_drop" 'NR <= d')
+ALTS_RETAIN_EOF
+    fi
+    if printf '%s\n' "$rt_order" | awk -v d="$rt_drop" 'NR > d' > "$rt_list.new" 2>/dev/null; then
+        mv -f "$rt_list.new" "$rt_list" 2>/dev/null ||
+            { cat "$rt_list.new" > "$rt_list" 2>/dev/null; rm -f "$rt_list.new"; }
+    fi
+    echo "LOG_RETAIN dir=${rt_dir##*/} keep=$rt_keep entries=$((rt_total - rt_drop)) removed=$rt_removed newest=$rt_name"
+)
+# END alts_log_retain
 # The boot block runs before OEM startup exports its application environment.
 # A background child cannot inherit exports performed later by its parent.
 PATH=${PATH:-/bin:/usr/bin}:/proc/boot:/armle/bin:/armle/scripts:/bin:/usr/bin:/usr/sbin:/sbin:/mnt/app/armle/bin:/mnt/app/armle/sbin:/mnt/app/armle/usr/bin:/mnt/app/armle/usr/sbin:/eso/bin:/eso/bin/apps
@@ -419,6 +473,13 @@ run_flat_plaintext() {
     if ! flat_reserve_destination "$VOLUME/MMI-Cockpit-Carplay/logs/boots" "boot_$(date +%Y%m%d_%H%M%S)_$$"; then
         return 1
     fi
+    # Keep the newest 10 boot folders (user decision 2026-11-05).  Pruning a card
+    # full of older captures can take a while, so it runs beside the capture; it
+    # never touches this boot's folder.
+    (
+        rt_line=$(alts_log_retain "$VOLUME/MMI-Cockpit-Carplay/logs/boots" 10 boot_ "" "$BOOT_ID" 2>/dev/null)
+        [ -z "$rt_line" ] || printf '%s %s\n' "$(date +%Y%m%d_%H%M%S)" "$rt_line" >> "$FLAT_DEST/boot.log" 2>/dev/null
+    ) &
     FLAT_PREFIX="$ROOT/tmp/altscreen_diag_$$"
     ensure_dirs "$FLAT_DEST/streams" 2>/dev/null || return 1
 
@@ -443,6 +504,8 @@ run_flat_plaintext() {
             if cp "$operation" "$operation_dest/$operation_name.new" 2>/dev/null &&
                mv "$operation_dest/$operation_name.new" "$operation_dest/$operation_name" 2>/dev/null; then
                 rm -f "$operation" 2>/dev/null || true
+                # operation records: newest 20 (user decision 2026-11-05)
+                alts_log_retain "$operation_dest" 20 "" .log "$operation_name" >/dev/null 2>&1 || true
             else
                 rm -f "$operation_dest/$operation_name.new" 2>/dev/null || true
             fi

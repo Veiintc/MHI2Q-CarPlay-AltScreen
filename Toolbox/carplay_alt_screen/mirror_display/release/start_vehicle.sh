@@ -119,12 +119,7 @@ export ALT111_DISPLAYABLE_STATE_FILE="${ALT111_DISPLAYABLE_STATE_FILE:-$TMP_ROOT
 export ALT111_MIRROR_GATE_TOKEN_FILE="$GATE_TOKEN"
 export ALT111_MIRROR_HOOK_LOG="$HOOK_LOG"
 
-SINK_TEST_GRID_MODE=0
 MIRROR_ARGS="--verbose"
-if [ "${ALT111_SINK_TEST_GRID:-0}" = "1" ]; then
-  SINK_TEST_GRID_MODE=1
-  MIRROR_ARGS="$MIRROR_ARGS --sink-test-grid"
-fi
 
 if [ ! -x "$BIN" ]; then
   echo "ERROR: mirror display binary not found/executable: $BIN" >&2
@@ -180,7 +175,7 @@ else
 fi
 
 {
-  echo "MIRROR_LAUNCH_ENV=READY pid=$$ bin=$BIN volatile_mode=$VOLATILE_MODE restart_reason=${RESTART_REASON:-NONE} restart_count=$RESTART_COUNT max_abnormal_restarts=$MAX_ABNORMAL_RESTARTS recover_current_session=$RECOVER_CURRENT_SESSION"
+  echo "MIRROR_LAUNCH_ENV=READY pid=$$ bin=$BIN volatile_mode=$VOLATILE_MODE restart_reason=${RESTART_REASON:-NONE} restart_count=$RESTART_COUNT max_abnormal_restarts=$MAX_ABNORMAL_RESTARTS recover_current_session=$RECOVER_CURRENT_SESSION prewarm_key=${ALT111_MIRROR_PREWARM_KEY:-NONE}"
   echo "PATH=$PATH"
   echo "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-<unset>}"
   echo "HOOK_LOG=$HOOK_LOG"
@@ -189,7 +184,6 @@ fi
   echo "READY_POLICY=destination_first_present_only base_ready=$BASE_READY"
   echo "DIRECT111_SOURCE=ScreenStreamProcessData+H264_SHM decoded_shm=/carplay111_decoded"
   echo "WINDOW58_POLICY=NOT_ENUMERATED sidecar_screen_read_window=0 hook_exact_stock_window_readback=1 window_manager_context=0"
-  echo "SINK_TEST_GRID_MODE=$SINK_TEST_GRID_MODE opt_in_env=ALT111_SINK_TEST_GRID"
   echo "DECODER_POLICY=stock_omx_then_screen_linearizer decoded_shm=/carplay111_decoded h264_shm=/carplay111_h264 raw_vendor_fallback=DISABLED"
   echo "SHM_POLICY=fstat_size_guard writer_ready_last=1 session_identity=writer_pid+generation+stream_cookie"
   echo "SIDECAR_PRELOAD_POLICY=ISOLATED inherited_preload_ignored=${LD_PRELOAD:-<unset>}"
@@ -263,6 +257,9 @@ schedule_abnormal_restart() {
   return 0
 }
 
+# config.ini (and RGI/) are synced into the car once per boot by
+# altscreen_config.sh, before CarPlay connects; this script no longer copies it.
+
 # Deliberately do not inherit the CarPlay/dio_manager preload into the sidecar.
 # Direct-display consumes SHM only and does not need any Window58 ID bridge.
 LD_PRELOAD= "$BIN" $MIRROR_ARGS >>"$LOGFILE" 2>&1 &
@@ -275,8 +272,7 @@ echo "$PID" > "$PIDFILE"
 # teardown -> SIGTERM sidecar -> marker(false) -> Java releases Context80.
 # If BaseVideo demand remains active, start a fresh sidecar so a later CarPlay
 # reconnect can consume the next PHONE_REQUEST_111 gate without rebooting MMI.
-if [ "$SINK_TEST_GRID_MODE" = "0" ]; then
-  (
+(
     BASELINE="$(count_tap_stops)"
 
     # Before first physical destination present, ignore only stop records that
@@ -374,7 +370,6 @@ if [ "$SINK_TEST_GRID_MODE" = "0" ]; then
   WATCH_PID=$!
   echo "$WATCH_PID" > "$WATCH_PIDFILE"
   echo "MIRROR_LIFECYCLE_WATCH=STARTED pid=$WATCH_PID trigger=DIRECT111_TAP_STOP after_first_present=1 restart_while_demand=1"
-fi
 
 sleep 1
 if ! kill -0 "$PID" 2>/dev/null; then
@@ -392,9 +387,5 @@ if ! kill -0 "$PID" 2>/dev/null; then
   exit 3
 fi
 
-echo "MIRROR_DISPLAY=STARTED pid=$PID log=$LOGFILE volatile_mode=$VOLATILE_MODE sink_test_grid=$SINK_TEST_GRID_MODE"
-if [ "$SINK_TEST_GRID_MODE" = 1 ]; then
-  echo "WAITING_FOR=BASEVIDEO_ACTIVE_then_Java_CTX80 test_grid_already_presented=1"
-else
-  echo "WAITING_FOR=PHONE_REQUEST_111_then_H264_TAP_then_DECODER_FIRST_FRAME_then_DISPLAYABLE3"
-fi
+echo "MIRROR_DISPLAY=STARTED pid=$PID log=$LOGFILE volatile_mode=$VOLATILE_MODE"
+echo "WAITING_FOR=PHONE_REQUEST_111_then_H264_TAP_then_DECODER_FIRST_FRAME_then_DISPLAYABLE3"

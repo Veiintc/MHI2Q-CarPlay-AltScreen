@@ -55,4 +55,10 @@ void coverart_stream_feed(coverart_stream_t *s, const uint8_t *bytes, size_t len
 /* Identify resets transfers and sequencing but keeps negotiated session IDs. */
 void coverart_stream_reset(coverart_stream_t *s);
 void coverart_stream_dispose(coverart_stream_t *s);
+/* Feed one already-ordered semantic FTS payload without creating a link frame.
+ * Parameters: stream/payload/size/owned complete image outputs. Returns: 1
+ * accepted into bounded storage or completed, 0 allocation/transfer failure,
+ * -1 malformed/unnegotiated. Caller frees a returned image. This stricter
+ * entry requires Setup; the passive wired link entry retains its behavior. */
+int coverart_stream_file(coverart_stream_t *,const uint8_t *,size_t,uint8_t **,size_t *);
 #endif

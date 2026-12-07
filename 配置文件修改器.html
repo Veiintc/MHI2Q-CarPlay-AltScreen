@@ -1,0 +1,2076 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>配置文件修改器</title>
+<style>
+:root {
+  --bg:#f4f6f9; --panel:#ffffff; --panel2:#f7f9fc; --line:#d9dee7; --fg:#1b2330; --mute:#5d6878;
+  --accent:#2563eb; --accent-fg:#ffffff; --ok:#15803d; --okbg:#e7f6ec; --warn:#b45309; --warnbg:#fdf3e3;
+  --bad:#b91c1c; --badbg:#fde8e8; --code:#0f172a; --codebg:#eef2f7;
+  --map:#dfe7ef; --map2:#cdd8e4; --road:#ffffff; --safe:#16a34a; --safebg:rgba(22,163,74,.16);
+  --card:#2563eb; --cardbg:rgba(37,99,235,.22); --crop:#c3cad4; --dash:#8a94a3; --rgi:#ea580c;
+  --shadow:0 1px 2px rgba(15,23,42,.06),0 4px 14px rgba(15,23,42,.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:#0e1116; --panel:#161b22; --panel2:#1b2129; --line:#2d3540; --fg:#e6edf3; --mute:#9aa6b4;
+    --accent:#3b82f6; --accent-fg:#ffffff; --ok:#4ade80; --okbg:#12301d; --warn:#fbbf24; --warnbg:#33270d;
+    --bad:#f87171; --badbg:#3a1414; --code:#e6edf3; --codebg:#0b0f14;
+    --map:#1f2a36; --map2:#283545; --road:#3a4a5d; --safe:#4ade80; --safebg:rgba(74,222,128,.15);
+    --card:#60a5fa; --cardbg:rgba(96,165,250,.28); --crop:#2a3038; --dash:#7d8794; --rgi:#fb923c;
+    --shadow:none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg:#0e1116; --panel:#161b22; --panel2:#1b2129; --line:#2d3540; --fg:#e6edf3; --mute:#9aa6b4;
+  --accent:#3b82f6; --accent-fg:#ffffff; --ok:#4ade80; --okbg:#12301d; --warn:#fbbf24; --warnbg:#33270d;
+  --bad:#f87171; --badbg:#3a1414; --code:#e6edf3; --codebg:#0b0f14;
+  --map:#1f2a36; --map2:#283545; --road:#3a4a5d; --safe:#4ade80; --safebg:rgba(74,222,128,.15);
+  --card:#60a5fa; --cardbg:rgba(96,165,250,.28); --crop:#2a3038; --dash:#7d8794; --rgi:#fb923c;
+  --shadow:none;
+}
+* { box-sizing:border-box; }
+html, body { margin:0; background:var(--bg); color:var(--fg); }
+body { font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC","Segoe UI",sans-serif; font-size:14px; line-height:1.55; }
+code, .mono { font-family:Consolas,"SFMono-Regular",Menlo,monospace; }
+a { color:var(--accent); }
+.wrap { max-width:1360px; margin:0 auto; padding:16px; }
+header.top { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; margin-bottom:12px; }
+header.top h1 { font-size:22px; margin:0; }
+header.top .src { color:var(--mute); font-size:13px; }
+header.top .spacer { flex:1; }
+button, .btn { font:inherit; border:1px solid var(--line); background:var(--panel); color:var(--fg); border-radius:8px; padding:6px 12px; cursor:pointer; }
+button:hover { border-color:var(--accent); }
+button.primary { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
+button:disabled { opacity:.5; cursor:default; }
+.panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); }
+.loadbar { padding:14px 16px; margin-bottom:12px; }
+.loadbar h2 { margin:0 0 6px; font-size:16px; }
+.loadbar p { margin:4px 0; color:var(--mute); }
+.loadbar .row { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; align-items:center; }
+.drop { border:2px dashed var(--line); border-radius:10px; padding:10px 14px; color:var(--mute); }
+.drop.over { border-color:var(--accent); color:var(--accent); }
+.issues { margin-bottom:12px; display:flex; flex-direction:column; gap:6px; }
+.msg { border-radius:8px; padding:8px 12px; border:1px solid transparent; }
+.msg.bad { background:var(--badbg); color:var(--bad); border-color:color-mix(in srgb, var(--bad) 35%, transparent); }
+.msg.warn { background:var(--warnbg); color:var(--warn); border-color:color-mix(in srgb, var(--warn) 35%, transparent); }
+.msg.info { background:var(--panel2); color:var(--mute); border-color:var(--line); }
+.msg b { color:inherit; }
+.sec { margin-bottom:14px; overflow:hidden; }
+.sec > h2 { margin:0; padding:10px 16px; font-size:16px; border-bottom:1px solid var(--line); background:var(--panel2); display:flex; align-items:center; gap:10px; }
+.sec > h2 .tag { font-family:Consolas,monospace; font-size:13px; color:var(--mute); font-weight:normal; }
+.sec .body { display:grid; grid-template-columns:minmax(0, 430px) minmax(0, 1fr); }
+.sec .ctrls { padding:12px 16px; border-right:1px solid var(--line); }
+.sec .prev { padding:12px 16px; min-width:0; }
+@media (max-width: 980px) {
+  .sec .body { grid-template-columns:minmax(0, 1fr); }
+  .sec .ctrls { border-right:none; border-bottom:1px solid var(--line); }
+}
+.field { padding:10px 0; border-bottom:1px dashed var(--line); }
+.field:last-child { border-bottom:none; }
+.field .lbl { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-weight:600; }
+.field .lbl code { font-weight:normal; color:var(--mute); font-size:12px; }
+.field .help { color:var(--mute); font-size:12.5px; margin-top:4px; }
+.field .inrow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:6px; }
+input[type=text], input[type=number] { font:inherit; font-family:Consolas,monospace; padding:5px 8px; border:1px solid var(--line); border-radius:6px; background:var(--panel2); color:var(--fg); width:150px; }
+input.badin { border-color:var(--bad); }
+input[type=range] { width:220px; accent-color:var(--accent); }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+.seg button { border:none; border-radius:0; padding:5px 12px; background:var(--panel2); }
+.seg button + button { border-left:1px solid var(--line); }
+.seg button.on { background:var(--accent); color:var(--accent-fg); }
+.badge { display:inline-flex; gap:4px; align-items:center; font-size:12px; font-weight:normal; padding:1px 8px; border-radius:999px; background:var(--okbg); color:var(--ok); font-family:Consolas,monospace; }
+.badge.warn { background:var(--warnbg); color:var(--warn); }
+.badge.bad { background:var(--badbg); color:var(--bad); }
+.raw { font-size:12px; color:var(--mute); margin-top:4px; }
+.raw code { background:var(--codebg); color:var(--code); padding:0 4px; border-radius:4px; }
+.vmsg { font-size:12.5px; margin-top:6px; }
+.vmsg.bad { color:var(--bad); } .vmsg.warn { color:var(--warn); } .vmsg.ok { color:var(--ok); }
+.suggest { margin-left:4px; padding:2px 8px; font-size:12px; }
+.switch { position:relative; width:46px; height:26px; flex:none; }
+.switch input { opacity:0; width:0; height:0; }
+.switch span { position:absolute; inset:0; background:var(--line); border-radius:999px; transition:.15s; cursor:pointer; }
+.switch span::after { content:""; position:absolute; width:20px; height:20px; left:3px; top:3px; background:#fff; border-radius:50%; transition:.15s; }
+.switch input:checked + span { background:var(--accent); }
+.switch input:checked + span::after { left:23px; }
+.pvbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; color:var(--mute); font-size:13px; }
+svg { display:block; width:100%; height:auto; }
+.svgtext { font-family:"Microsoft YaHei","PingFang SC",sans-serif; }
+.cap { color:var(--mute); font-size:12.5px; margin-top:6px; }
+table.kv { border-collapse:collapse; width:100%; font-size:13px; margin-top:6px; }
+table.kv td, table.kv th { border-bottom:1px solid var(--line); padding:4px 6px; text-align:left; vertical-align:top; overflow-wrap:anywhere; }
+table.kv th { color:var(--mute); font-weight:normal; white-space:nowrap; }
+table.kv td.mono { font-family:Consolas,monospace; }
+.statebox { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px,1fr)); gap:10px; }
+pre { margin:0; background:var(--codebg); color:var(--code); border-radius:8px; padding:8px 10px; font-size:12px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+pre .h { color:var(--mute); }
+.diff { max-height:300px; overflow:auto; }
+.diff .del { color:var(--bad); } .diff .add { color:var(--ok); }
+.savebar { padding:12px 16px; display:flex; flex-direction:column; gap:10px; }
+.savebar .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.notes { margin:0; padding-left:18px; color:var(--mute); }
+.notes li { margin:2px 0; }
+.fpsbox { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.fpsbox canvas { max-width:100%; }
+.wrap, .panel, .cap, .help, .vmsg, .raw { overflow-wrap:anywhere; }
+.fpsbox canvas { width:240px; height:34px; border:1px solid var(--line); border-radius:6px; background:var(--panel2); }
+.hidden { display:none !important; }
+.foot { color:var(--mute); font-size:12px; text-align:center; margin:16px 0 8px; }
+.pill { font-size:12.5px; padding:3px 10px; border-radius:999px; background:var(--panel2); color:var(--mute); border:1px solid var(--line); overflow-wrap:anywhere; }
+.pill.ok { background:var(--okbg); color:var(--ok); border-color:transparent; }
+.pill.warn { background:var(--warnbg); color:var(--warn); border-color:transparent; }
+.pill.bad { background:var(--badbg); color:var(--bad); border-color:transparent; }
+.overlay { position:fixed; inset:0; z-index:50; display:flex; align-items:center; justify-content:center; padding:16px; cursor:pointer;
+  background:color-mix(in srgb, var(--bg) 80%, transparent); backdrop-filter:blur(2px); }
+.ovcard { background:var(--panel); border:1px solid var(--line); border-radius:14px; box-shadow:0 10px 40px rgba(15,23,42,.18); max-width:640px; width:100%; padding:20px 22px; }
+.ovcard h2 { margin:0 0 8px; font-size:18px; }
+.ovcard p { margin:6px 0; color:var(--mute); }
+.ovcard .row { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; align-items:center; }
+.ovcard .big { font-size:16px; padding:9px 18px; }
+.ovcard .tip { font-size:12.5px; border-top:1px dashed var(--line); padding-top:10px; margin-top:14px; }
+.ovcard .ovnote { color:var(--warn); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>配置文件修改器</h1>
+    <span class="src" id="srcLabel">还没读取配置</span>
+    <span class="pill" id="saveDot"></span>
+    <span class="spacer"></span>
+    <button id="btnPickTop" title="改为编辑另一个 config.ini（浏览器授权）">换一个 config.ini</button>
+    <button id="btnTheme" title="切换浅色/深色">主题</button>
+  </header>
+
+  <section class="panel loadbar hidden" id="loadbar">
+    <h2>连接 config.ini</h2>
+    <p id="loadWhy">正在尝试自动读取和本页面同目录的 config.ini……</p>
+    <div class="row">
+      <button class="primary" id="btnPick">连接 config.ini（之后改了自动保存）</button>
+      <button id="btnResume" class="hidden">继续编辑上次的 config.ini</button>
+      <label class="btn">选择文件<input type="file" id="fileInput" accept=".ini,text/plain" class="hidden"></label>
+      <button id="btnDefault">载入默认配置</button>
+      <span class="drop" id="drop">也可以把 config.ini 拖到这里</span>
+    </div>
+  </section>
+
+  <section class="issues" id="issues"></section>
+
+  <section class="panel sec" id="secCard">
+    <h2>手机转向卡片 <span class="tag">[card]</span></h2>
+    <div class="body">
+      <div class="ctrls">
+        <div class="field">
+          <div class="lbl">显示卡片 <code>enable</code> <span class="badge" id="bCardEnable"></span></div>
+          <div class="inrow"><label class="switch"><input type="checkbox" id="cardEnable"><span></span></label><span id="cardEnableTxt"></span></div>
+          <div class="raw" id="rCardEnable"></div>
+          <div class="help">iPhone 自己画的转向卡片。只有 B9（A4/A5 等）和 Q7 布局的<b>大地图（FULL）</b>才有位置放卡片；小地图（SMALL）永远只显示地图。和 RGI 箭头开不开无关。</div>
+        </div>
+        <div class="field">
+          <div class="lbl">卡片位置 <code>position</code> <span class="badge" id="bCardPos"></span></div>
+          <div class="inrow"><span class="seg" id="cardPos"><button data-v="left">左</button><button data-v="top">上</button><button data-v="right">右</button></span></div>
+          <div class="raw" id="rCardPos"></div>
+          <div class="help">只是请求手机把卡片放在哪边，具体大小、位置由地图 App 决定；高德、百度等第三方 App 不一定照做。</div>
+        </div>
+      </div>
+      <div class="prev">
+        <div class="pvbar">预览：
+          <span class="seg" id="pvView"><button data-v="FULL">大地图 FULL</button><button data-v="SMALL">小地图 SMALL</button></span>
+          <span class="seg" id="pvLayout"><button data-v="classic">经典</button><button data-v="sport">运动</button></span>
+        </div>
+        <div id="clusterSvg"></div>
+        <div class="cap" id="clusterCap"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel sec" id="secScreen">
+    <h2>第二屏画面 <span class="tag">[screen]</span></h2>
+    <div class="body">
+      <div class="ctrls">
+        <div class="field">
+          <div class="lbl">画面精度 <code>resolution</code> <span class="badge" id="bRes"></span></div>
+          <div class="inrow"><input type="text" id="res" spellcheck="false"><span class="mono" id="resK"></span></div>
+          <div class="vmsg" id="vRes"></div>
+          <div class="raw" id="rRes"></div>
+          <div class="help">向 iPhone 申请的画面分辨率。仪表屏本身不变：手机按这里渲染，再缩放回仪表的 1440×455，调高画面更细腻。<b>必须等比例</b>：宽:高 = 1440:455（高允许差 1）。</div>
+        </div>
+        <div class="field">
+          <div class="lbl">帧率 <code>fps</code> <span class="badge" id="bFps"></span></div>
+          <div class="inrow"><input type="range" id="fpsRange" min="5" max="60" step="1"><input type="number" id="fps" min="5" max="60" style="width:80px"></div>
+          <div class="vmsg" id="vFps"></div>
+          <div class="raw" id="rFps"></div>
+          <div class="help">5–60 的整数，超出范围自动夹到边界；60 表示不限制。</div>
+        </div>
+        <div class="field">
+          <div class="lbl">物理尺寸 <code>physical_size</code>（毫米） <span class="badge" id="bPhys"></span></div>
+          <div class="inrow"><input type="text" id="phys" spellcheck="false"></div>
+          <div class="vmsg" id="vPhys"></div>
+          <div class="raw" id="rPhys"></div>
+          <div class="help">报给手机的仪表显示区物理尺寸，影响地图比例和手机界面元素的大小。默认 200x75（和 V3.8 一样）。<b>必须等比例</b>：宽:高 = 292:110（高允许差 1）。调高分辨率时这里不用跟着改。</div>
+        </div>
+      </div>
+      <div class="prev">
+        <div id="canvasSvg"></div>
+        <table class="kv" id="canvasTable"></table>
+        <div class="fpsbox" style="margin-top:10px"><canvas id="fpsCanvas" width="480" height="68"></canvas><span class="cap" id="fpsCap"></span></div>
+        <div id="physSvg" style="margin-top:10px"></div>
+        <div class="cap" id="physCap"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel sec" id="secRgi">
+    <h2>RGI 转向箭头 <span class="tag">[rgi]</span></h2>
+    <div class="body">
+      <div class="ctrls">
+        <div class="field">
+          <div class="lbl">显示 RGI 箭头 <code>enable</code> <span class="badge" id="bRgiEnable"></span></div>
+          <div class="inrow"><label class="switch"><input type="checkbox" id="rgiEnable"><span></span></label><span id="rgiEnableTxt"></span></div>
+          <div class="raw" id="rRgiEnable"></div>
+          <div class="help">仪表上的转向箭头（含车道、到下一转向的距离）。关闭时仪表底部信息栏仍显示路名和到达时间。</div>
+        </div>
+        <div class="field">
+          <div class="lbl">黑色底不透明度 <code>opacity</code> <span class="badge" id="bOpacity"></span></div>
+          <div class="inrow"><input type="range" id="opRange" min="0" max="1" step="0.05"><input type="text" id="op" style="width:80px" spellcheck="false"></div>
+          <div class="vmsg" id="vOp"></div>
+          <div class="raw" id="rOp"></div>
+          <div class="help">只调内置箭头下面那块黑底，箭头本身永远完全不透明。1 = 实心黑底，0 = 透明。</div>
+        </div>
+        <div class="field">
+          <div class="lbl">原车黑框 <code>black_frame</code> <span class="badge" id="bFrame"></span></div>
+          <div class="inrow"><label class="switch"><input type="checkbox" id="rgiFrame"><span></span></label><span id="rgiFrameTxt"></span></div>
+          <div class="raw" id="rFrame"></div>
+          <div class="help">箭头外面原车自带的那圈黑框（里面显示剩余距离）。关掉就只剩我们的箭头。</div>
+        </div>
+        <div class="field">
+          <div class="lbl">自定义 RGI 包</div>
+          <div class="inrow"><label class="switch"><input type="checkbox" id="packOn"><span></span></label><span id="packTxt"></span></div>
+          <div class="inrow" id="packFmtRow"><span class="seg" id="packFmt"><button data-v="1">格式 1（原车黑框里）</button><button data-v="2">格式 2（磨砂卡片）</button></span></div>
+          <div class="help">这不是 config.ini 里的选项，看的是 SD 卡 RGI 文件夹里有没有包（选 SD 卡根目录时会自动检测）。<b>有自定义包时，上面三项全部不起作用</b>，外观由包自己决定。整个删掉 RGI 文件夹，或者清空里面的包，重启后都会回到按上面的 [rgi] 设置。</div>
+        </div>
+      </div>
+      <div class="prev">
+        <div id="rgiSvg"></div>
+        <div class="cap" id="rgiCap"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel sec" id="secCardLook">
+    <h2>自定义卡片外观 <span class="tag" id="cpTag">RGI 包的 manifest.ini</span></h2>
+    <div class="body">
+      <div class="ctrls">
+        <div class="field">
+          <div class="lbl">要改的 RGI 包</div>
+          <div class="inrow"><button id="cpPick">选择 SD 卡上的 RGI 文件夹</button><button id="cpPickFile">或者选 manifest.ini</button><button id="cpDownload" class="hidden">下载 manifest.ini</button><input type="file" id="cpInput" accept=".ini" class="hidden"></div>
+          <div class="vmsg" id="cpState"></div>
+          <div class="help">这几项存在 RGI 包自己的 manifest.ini 里，不在 config.ini 里；改了自动保存，重启车机后生效。只有磨砂卡片、灵动卡片这种格式 2 的包能改。</div>
+        </div>
+        <div class="field">
+          <div class="lbl">白天底板透明度 <code>[panel] color</code></div>
+          <div class="inrow"><input type="range" id="cpDayR" min="0" max="100" step="1"><input type="number" id="cpDay" min="0" max="100" style="width:80px"><span>%</span></div>
+          <div class="raw" id="cpDayRaw"></div>
+        </div>
+        <div class="field">
+          <div class="lbl">黑夜底板透明度 <code>[panel] color_night</code></div>
+          <div class="inrow"><input type="range" id="cpNightR" min="0" max="100" step="1"><input type="number" id="cpNight" min="0" max="100" style="width:80px"><span>%</span></div>
+          <div class="raw" id="cpNightRaw"></div>
+          <div class="help">0% 是实心，100% 是完全透明，只调卡片底板，文字和箭头不变。</div>
+        </div>
+        <div class="field">
+          <div class="lbl">位置 <code>[layout]</code></div>
+          <div class="inrow"><span class="seg" id="cpPlace"><button data-v="classic_big">经典大</button><button data-v="sport_big">运动大</button><button data-v="classic_small">经典小</button><button data-v="sport_small">运动小</button></span></div>
+          <div class="inrow"><label class="switch"><input type="checkbox" id="cpShown"><span></span></label><span id="cpShownTxt"></span></div>
+          <div class="inrow" id="cpXYRow"><span>X</span><input type="number" id="cpX" style="width:90px"><span>Y</span><input type="number" id="cpY" style="width:90px"><span id="cpScale" class="raw"></span></div>
+          <div class="inrow" id="cpLinkRow"><label><input type="checkbox" id="cpLink"> 经典和运动大地图用同一个位置</label></div>
+          <div class="vmsg" id="cpV"></div>
+          <div class="help">可以在右边直接拖动卡片。坐标是卡片画布左上角在仪表画面（1440x540）里的位置。</div>
+        </div>
+        <div class="field">
+          <div class="inrow"><button id="cpRevert">恢复到打开时的内容</button></div>
+        </div>
+      </div>
+      <div class="prev">
+        <div class="pvbar"><span class="seg" id="cpLook"><button data-v="day">白天</button><button data-v="night">黑夜</button></span></div>
+        <div id="cpSvg" style="touch-action:none"></div>
+        <div class="cap" id="cpCap"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel sec" id="secSiri">
+    <h2>Siri <span class="tag">[siri]</span></h2>
+    <div class="body">
+      <div class="ctrls">
+        <div class="field">
+          <div class="lbl">短按语音键打开 Siri <code>short_press</code> <span class="badge" id="bSiri"></span></div>
+          <div class="inrow"><label class="switch"><input type="checkbox" id="siri"><span></span></label><span id="siriTxt"></span></div>
+          <div class="raw" id="rSiri"></div>
+          <div class="help">CarPlay 连接时短按方向盘语音键打开 Siri，再短按一次关闭；长按不受影响。没连 CarPlay 时始终是原车行为。</div>
+        </div>
+      </div>
+      <div class="prev"><div id="siriSvg"></div><div class="cap" id="siriCap"></div></div>
+    </div>
+  </section>
+
+  <section class="panel sec">
+    <h2>车机开机后实际写入的结果 <span class="tag">state/*.conf</span></h2>
+    <div class="prev">
+      <p class="cap" style="margin-top:0">开机配置框架（altscreen_config.sh）按和下面完全一样的规则解析 config.ini，再把结果写进这几个文件，hook、显示进程、RGI 和 Java 只读这些文件。日志里对应的 <code>CONFIG_*</code> 行也一并给出，方便和车机日志对照。</p>
+      <div class="statebox" id="stateBox"></div>
+    </div>
+  </section>
+
+  <section class="panel sec">
+    <h2>保存</h2>
+    <div class="savebar">
+      <div class="row">
+        <button class="primary" id="btnSave" disabled>立即保存</button>
+        <button id="btnDownload" disabled>下载一份 config.ini</button>
+        <button id="btnRevert" disabled>恢复到打开时的内容</button>
+        <span class="cap" id="saveState"></span>
+      </div>
+      <div><b>本次改动的行</b>（和读取时的文件相比）</div>
+      <pre class="diff" id="diff">（还没有修改）</pre>
+      <ul class="notes">
+        <li>连接了 config.ini 以后，每改一项，约半秒后自动写回原文件，不用点保存。填得不对的项（比如比例不对的分辨率）先不保存，文件里保留上一次的正确值，改正后再自动保存。</li>
+        <li>别的程序（比如记事本）改了 config.ini，这里会自动重新读取。</li>
+        <li>只改动值本身，注释、空行、顺序和换行符保持原样；保存为 UTF-8（不带 BOM）。</li>
+        <li>改完把 config.ini 放回 <b>SD 卡根目录</b>（和 Toolbox 文件夹同级），然后<b>完整重启车机</b>才生效。熄火再点火不一定等于车机重启。</li>
+        <li>开机时车机会等 SD 卡最多 60 秒；SD 卡不在，就继续用车机里上一次的副本。</li>
+        <li>和默认内容不同的 config.ini 会被识别为"已自定义"，安装后首次启动会播放一次免责声明提示。</li>
+        <li>整个删掉 RGI 文件夹，或者清空里面的包，重启后都会删除车内副本，RGI 改按 [rgi] 设置走；没插卡或插的是别的卡时，车内副本保留不动。</li>
+      </ul>
+    </div>
+  </section>
+  <div class="foot">离线单文件工具，规则与 V4.1 开机配置框架（altscreen_config_card/screen/rgi/siri.sh）一致。</div>
+</div>
+
+<div class="overlay hidden" id="ov" role="dialog" aria-modal="true" aria-labelledby="ovTitle">
+  <div class="ovcard">
+    <h2 id="ovTitle"></h2>
+    <p class="ovnote hidden" id="ovNote"></p>
+    <p id="ovText"></p>
+    <div class="row" id="ovRow"></div>
+    <p class="tip" id="ovTip"></p>
+  </div>
+</div>
+
+<script type="text/plain" id="default-ini">
+; ============================================================================
+; MMI Cockpit CarPlay AltScreen — 配置文件 / configuration
+; ============================================================================
+;
+; 绿色菜单只有一个 INSTALL：手机转向卡片、第二屏画面、RGI 转向箭头和 Siri 短按
+; 都在本文件里设置，按功能分成 [card] [screen] [rgi] [siri] 四节，互不影响。
+; RGI 自定义转向卡片包不在本文件配置：把按我们规范做好的 RGI 包放到 SD 卡的
+; RGI 文件夹里，程序会自动扫描并加载（规范见 RGI/ 文件夹）。检测到自定义 RGI
+; 包时 RGI 永远启用，下面 [rgi] 一节的所有设置都被忽略，以 RGI 包为准。
+;
+; 本文件和 RGI 包一样是「用户可编辑」的数据，不在任何完整性 / 加密校验范围内
+; （每次开机按原样复制到车机，不做哈希比对）。改坏了也不会导致安装失败，加载器
+; 读不懂某个值时会退回该项默认值，绝不崩溃。修改后需重启车机生效。
+;
+; 格式：INI。分号 ';' 或 '#' 之后的内容是注释；节用 [名称]；每行 key = value。
+; 值两侧空白忽略；节名、键名大小写不敏感；未知键 / 未知节忽略（向后兼容）。
+; 布尔接受：true/false、on/off、1/0、yes/no。
+;
+; 生效方式：INSTALL 时把 SD 卡根目录的本文件复制进车机；之后每次开机都会等待
+; SD 卡（最多 60 秒）并重新复制、解析。开机时 SD 卡不在，就沿用车机里上一次
+; 的副本。
+;
+; 兼容旧版：V4.0 的写法 [second_screen] 里的 card、card_position、resolution、
+; fps、physical_size 仍然有效；同一项新旧写法都写了时以新写法为准。
+; ============================================================================
+
+
+[card]
+
+; ---- 手机转向卡片 --------------------------------------------------------
+; 是否显示 iPhone CarPlay 自带的转向卡片（第二屏地图上叠加）。
+; 只有 B9（A4/A5 等）和 Q7 布局的大地图视图有放卡片的空间；小地图只显示地图。
+; 卡片开不开只由这里决定，和 RGI 转向箭头开不开无关。
+;   接受：true / false （布尔）
+;   默认：true（开启）
+enable = true
+
+; 卡片位置（仅 enable = true 时有效）。
+;   接受：left / right / top （字符串；无法识别时按 left 处理）
+;   默认：left
+position = left
+
+
+[screen]
+
+; ---- 第二屏分辨率（画面精度） --------------------------------------------
+; 向 iPhone 申请的第二屏画面分辨率，决定手机把地图画得多精细。仪表屏的物理分辨率
+; 不会变：手机按这里的分辨率渲染，程序再把画面缩放到仪表实际的 1440x455 显示区。
+; 调高就是"高分辨率渲染、压缩到仪表显示"，画面更细腻；仪表上的显示位置、大小，
+; 以及安全区（手机放卡片、指南针、限速的区域）的相对位置都不变。
+; 【严格限制：必须等比例】只能把默认 1440x455 整体放大或缩小，宽和高必须按同一个
+; 比例改（宽:高 = 1440:455，约 3.165:1）。安全区按这个比例的相对位置换算，宽高比
+; 一变，安全区就无法对应。
+;   接受：宽高比等于 1440:455 的正整数宽高（高允许差 1 的取整误差），
+;         例如 1440x455、1920x607、1280x404、1152x364、720x228
+;   格式：宽x高（小写 x 分隔，如 1440x455）
+;   比例不对或读不懂时一律按默认 1440x455 处理（日志里记 bad=resolution）
+;   画面大到一帧装不进解码共享内存（目前约 1920x607 以上）时，程序自动降到能装下
+;   的最大值，并在日志里记 result=capped_frame_slot。
+;   默认：1440x455（1 倍，和以前完全一样）
+resolution = 1440x455
+
+; ---- 帧率 ----------------------------------------------------------------
+; 第二屏镜像的目标帧率。
+;   接受：5 - 60（整数；超出范围自动夹到边界；60 表示不限制）
+;   格式：整数
+;   默认：30
+fps = 30
+
+; ---- 物理屏幕大小 --------------------------------------------------------
+; 仪表第二屏显示区的物理尺寸，用于地图比例换算。
+; 默认 200x75 和 V3.8 / V3.8 Fix1 报给手机的一样（每毫米约 7.2 像素）。仪表实际
+; 是 292x110（每毫米约 4.93 像素），报实际尺寸时手机画的界面元素更小。
+; 【严格限制：必须等比例】和分辨率一样，宽高比必须等于仪表屏的 292:110（约
+; 2.655:1），只能整体放大或缩小；宽高比一变，手机按宽、高算出的比例就不一致，
+; 安全区的相对范围也就无法设定。上面的分辨率调高时这里不用跟着改：仪表的物理
+; 尺寸没变，手机只是在同样大小里画得更细。
+;   接受：宽高比等于 292:110 的正整数宽高（高允许差 1 的取整误差），
+;         例如 200x75、292x110、365x138、219x83、146x55
+;   格式：宽x高，单位毫米 mm（如 200x75）
+;   比例不对或读不懂时一律按默认 200x75 处理（日志里记 bad=physical_size）
+;   默认：200x75
+physical_size = 200x75
+
+
+[rgi]
+
+; ---- RGI 转向箭头开关 ----------------------------------------------------
+; 是否在仪表上显示 RGI 转向箭头（含车道引导、到下一转向的距离）。
+; 关闭时仪表底部信息栏仍显示路名和到达时间。
+; 检测到自定义 RGI 包时永远启用，此项不起作用。
+;   接受：true / false （布尔）
+;   默认：false（关闭）
+enable = false
+
+; ---- 转向箭头（RGI）黑色底不透明度 --------------------------------------
+; 仪表上「原版内置转向箭头」下方那块「黑色底」的不透明度。
+; 注意：箭头本身永远完全不透明（始终清晰可见）；此项只调箭头下方的黑色底。
+;   接受：0.0 - 1.0（小数；超出范围自动夹到边界）
+;         1.0 = 实心黑底（默认，箭头落在干净黑底上）；
+;         0.0 = 无黑底（完全透明，透出箭头窗口背后的画面）；
+;         例如 0.6 = 六成不透明的黑底。
+;   默认：1.0
+opacity = 1.0
+
+; ---- 原车转向黑框（剩余距离弹窗）开关 ------------------------------------
+; 仪表上转向箭头外面那一圈「原车自带的黑框」（里面显示到下一个转向的剩余距离）。
+;   接受：1 = 显示（默认，和以前一样）；0 = 隐藏（只保留我们的箭头，去掉黑框和距离）
+;   默认：1
+black_frame = 1
+
+; 运动（Sport）布局的小地图视图固定使用原车样式（箭头直接落在仪表背景上，
+; 没有黑底），opacity 对它不起作用。
+;
+; 【重要】本节 enable、opacity、black_frame 三项都只在「没有使用自定义 RGI 包」
+; 时才有效：SD 卡 RGI 文件夹里没有放自定义卡片包（使用内置箭头）。
+; 一旦检测到自定义 RGI 包，RGI 永远启用，这三项全部忽略——箭头外观由该包自己的
+; manifest.ini 决定，RGI 包是完全自描述、独立于本文件的（见 RGI/ 文件夹）。
+
+
+[siri]
+
+; ---- 方向盘语音键短按打开 Siri -------------------------------------------
+; CarPlay 连接时，短按方向盘语音键打开 Siri（再短按一次关闭）；长按不受影响。
+; 关闭后短按语音键恢复原车行为（原车语音控制）。没连 CarPlay 时始终是原车行为。
+;   接受：true / false （布尔）
+;   默认：true（开启）
+short_press = true
+</script>
+<script>
+"use strict";
+/* ------------------------------------------------------------------ helpers */
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const lowerA = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());     /* tr 'A-Z' 'a-z' / awk tolower */
+const trimST = (s) => s.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "");
+
+/* ------------------------------------------------------------------ the boot parser (altscreen_config.sh cfg_ini) */
+/* Each physical line, as awk sees it: ';' then '#' cut, trailing \r, then spaces/tabs/\r trimmed. */
+function cfgLine(raw) {
+  let line = raw, c = line.indexOf(";");
+  if (c >= 0) line = line.slice(0, c);
+  c = line.indexOf("#");
+  if (c >= 0) line = line.slice(0, c);
+  line = line.replace(/\r$/, "").replace(/^[ \t\r]+/, "").replace(/[ \t\r]+$/, "");
+  return line;
+}
+/* Returns the entries in file order: {sec, key, val, idx} plus the sections seen. */
+function parseIni(lines) {
+  const entries = [], sections = [];
+  let cur = "";
+  lines.forEach((ln, idx) => {
+    const line = cfgLine(ln.text);
+    if (line === "") return;
+    if (line[0] === "[") {
+      cur = lowerA(line.slice(1)).replace(/\].*$/, "");
+      cur = trimST(cur);
+      sections.push({ name: cur, idx });
+      return;
+    }
+    const eq = line.indexOf("=");
+    if (eq < 0) return;
+    const key = trimST(lowerA(line.slice(0, eq)));
+    const val = trimST(line.slice(eq + 1));
+    entries.push({ sec: cur, key, val, idx });
+  });
+  return { entries, sections };
+}
+function iniGet(p, sec, key) {           /* last value wins; "" when absent */
+  let v = "", idx = -1;
+  for (const e of p.entries) if (e.sec === sec && e.key === key) { v = e.val; idx = e.idx; }
+  return { v, idx };
+}
+function iniAlias(p, sec, key, osec, okey) {
+  const n = iniGet(p, sec, key);
+  if (n.v !== "") return { v: n.v, idx: n.idx, alias: false };
+  const o = iniGet(p, osec, okey);
+  return { v: o.v, idx: o.v !== "" ? o.idx : n.idx, alias: o.v !== "" };
+}
+function cfgBool(raw, dflt) {
+  const l = lowerA(raw);
+  if (l === "") return { v: dflt, bad: false };
+  if (["1", "true", "on", "yes"].includes(l)) return { v: 1, bad: false };
+  if (["0", "false", "off", "no"].includes(l)) return { v: 0, bad: false };
+  return { v: dflt, bad: true };
+}
+/* cfg_screen_wxh: "<w>x<h>" (x or X, the first one), positive integers, at most 9 digits. */
+function cfgWxH(v) {
+  let n = v.indexOf("x");
+  const m = v.indexOf("X");
+  if (n < 0 || (m >= 0 && m < n)) n = m;
+  if (n < 0) return null;
+  const ws = trimST(v.slice(0, n)), hs = trimST(v.slice(n + 1));
+  if (!/^[0-9]+$/.test(ws) || !/^[0-9]+$/.test(hs)) return null;
+  if (ws.length > 9 || hs.length > 9) return null;
+  const w = +ws, h = +hs;
+  if (!w || !h) return null;
+  return [w, h];
+}
+const aspectOk = (wh, rw, rh) => Math.abs(wh[0] * rh - wh[1] * rw) <= rw;   /* height within one unit */
+function cfgFps(raw) {
+  if (raw === "" || /[^0-9]/.test(raw)) return null;
+  if (raw.length > 9) return 60;
+  return Math.min(60, Math.max(5, +raw));
+}
+/* awk printf "%.3f" (correctly rounded, ties to even) */
+function fmt3(x) {
+  const s = x * 2000;
+  if (Number.isInteger(s) && s % 2 === 1) {
+    const lo = Math.floor(x * 1000), r = (lo % 2 === 0) ? lo : lo + 1;
+    return (r / 1000).toFixed(3);
+  }
+  return x.toFixed(3);
+}
+function cfgOpacity(raw) {
+  if (!/^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)/.test(raw)) return null;
+  let x = parseFloat(raw);
+  if (Number.isNaN(x)) x = 0;
+  if (x < 0) x = 0;
+  if (x > 1) x = 1;
+  return fmt3(x);
+}
+
+/* ------------------------------------------------------------------ the four modules */
+function evaluate(p, pack) {
+  const r = {};
+  { /* card */
+    const bad = [], alias = [];
+    const en = iniAlias(p, "card", "enable", "second_screen", "card");
+    if (en.alias) alias.push("enable");
+    const eb = cfgBool(en.v, 1); if (eb.bad) bad.push("enable");
+    const po = iniAlias(p, "card", "position", "second_screen", "card_position");
+    if (po.alias) alias.push("position");
+    let pos, pl = lowerA(po.v);
+    if (pl === "" || pl === "left") pos = "left";
+    else if (pl === "right") pos = "right";
+    else if (pl === "top") pos = "top";
+    else { pos = "left"; bad.push("position"); }
+    r.card = { enable: eb.v ? "on" : "off", position: pos, raw: { enable: en, position: po }, bad, alias,
+      badEnable: eb.bad, badPos: bad.includes("position") };
+  }
+  { /* screen */
+    const bad = [], alias = [];
+    const rs = iniAlias(p, "screen", "resolution", "second_screen", "resolution"); if (rs.alias) alias.push("resolution");
+    const fs = iniAlias(p, "screen", "fps", "second_screen", "fps"); if (fs.alias) alias.push("fps");
+    const ps = iniAlias(p, "screen", "physical_size", "second_screen", "physical_size"); if (ps.alias) alias.push("physical_size");
+    let res = cfgWxH(rs.v), resWhy = "";
+    if (res && !aspectOk(res, 1440, 455)) { resWhy = "ratio"; res = null; } else if (!res && rs.v !== "") resWhy = "format";
+    if (!res) { if (rs.v !== "") bad.push("resolution"); res = [1440, 455]; }
+    let fps = cfgFps(fs.v);
+    if (fps === null) { if (fs.v !== "") bad.push("fps"); fps = 30; }
+    let phys = cfgWxH(ps.v), physWhy = "";
+    if (phys && !aspectOk(phys, 292, 110)) { physWhy = "ratio"; phys = null; } else if (!phys && ps.v !== "") physWhy = "format";
+    if (!phys) { if (ps.v !== "") bad.push("physical_size"); phys = [200, 75]; }
+    r.screen = { resolution: res, fps, physical: phys, raw: { resolution: rs, fps: fs, physical_size: ps }, bad, alias, resWhy, physWhy };
+  }
+  { /* rgi */
+    const bad = [];
+    const en = iniGet(p, "rgi", "enable"), fr = iniGet(p, "rgi", "black_frame"), op = iniGet(p, "rgi", "opacity");
+    const eb = cfgBool(en.v, 0); if (eb.bad) bad.push("enable");
+    const fb = cfgBool(fr.v, 1); if (fb.bad) bad.push("black_frame");
+    let opv = cfgOpacity(op.v);
+    if (opv === null) { if (op.v !== "") bad.push("opacity"); opv = "1.000"; }
+    let mode, why, kdk;
+    if (pack.on) { why = "custom_pack"; if (pack.fmt === 2) { mode = "pack_glass"; kdk = "hide"; } else { mode = "pack_kdk"; kdk = "show"; } }
+    else if (eb.v === 1) { why = "config_enable"; if (fb.v === 1) { mode = "builtin"; kdk = "show"; } else { mode = "builtin_noframe"; kdk = "hide"; } }
+    else { why = "config_off"; mode = "off"; kdk = "hide"; }
+    r.rgi = { mode, why, kdk, opacity: opv, enable: eb.v, frame: fb.v, raw: { enable: en, black_frame: fr, opacity: op }, bad, pack };
+  }
+  { /* siri */
+    const s = iniGet(p, "siri", "short_press");
+    const b = cfgBool(s.v, 1);
+    r.siri = { short_press: b.v ? "on" : "off", raw: s, bad: b.bad ? "short_press" : "" };
+  }
+  return r;
+}
+
+/* ------------------------------------------------------------------ hook geometry (p1404_airplay.c) */
+const DISPLAY = [1440, 542], SLOT = 2 * 1024 * 1024;
+const RECTS = { fullCard: [300, 72, 840, 378], fullNoCard: [370, 72, 700, 378], small: [490, 72, 460, 378] };
+const canvasAxis = (d, res) => Math.floor((d * res + 1440) / 2880) * 2;
+const fitsSlot = (w, h) => w && h && w <= 4096 && h <= 4096 && w * h + w * Math.ceil(h / 2) <= SLOT;
+function canvasFor(resW) {
+  let res = resW || 1440;
+  if (res > 8192) res = 8192;
+  if (res === 1440) return { w: DISPLAY[0], h: DISPLAY[1], rc: "display_size", res };
+  let w = canvasAxis(DISPLAY[0], res), h = canvasAxis(DISPLAY[1], res), rc = "scaled";
+  while (res > 1440 && !fitsSlot(w, h)) {
+    res -= 8; if (res < 1440) res = 1440;
+    w = canvasAxis(DISPLAY[0], res); h = canvasAxis(DISPLAY[1], res); rc = "capped_frame_slot";
+  }
+  if (res === 1440) return { w: DISPLAY[0], h: DISPLAY[1], rc: "capped_frame_slot", res };
+  if (w < 320 || h < 2) return { w: DISPLAY[0], h: DISPLAY[1], rc: "too_small_display_size", res };
+  return { w, h, rc, res };
+}
+const coordC = (v, c, d) => Math.floor((v * c + Math.floor(d / 2)) / d);
+function scaleRect(r, cw, ch) {
+  if (cw === DISPLAY[0] && ch === DISPLAY[1]) return r.slice();
+  const x0 = coordC(r[0], cw, DISPLAY[0]), x1 = coordC(r[0] + r[2], cw, DISPLAY[0]);
+  const y0 = coordC(r[1], ch, DISPLAY[1]), y1 = coordC(r[1] + r[3], ch, DISPLAY[1]);
+  return [x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0)];
+}
+/* the nearest height that passes the aspect lock for a given width */
+function suggestH(w, rw, rh) { return Math.round(w * rh / rw); }
+
+/* ------------------------------------------------------------------ document model */
+let original = null;          /* {lines:[{text,eol}], bom, encoding, name} */
+let edits = {};               /* "sec.key" -> raw value */
+let fileHandle = null, dirInfo = null, sourceKind = "";
+const pv = { view: "FULL", layout: "classic" };
+const pack = { on: false, fmt: 1, detected: null };
+
+function splitLines(text) {
+  const out = [], re = /([^\r\n]*)(\r\n|\n|\r|$)/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    if (m[0] === "" && re.lastIndex >= text.length) { if (!out.length || out[out.length - 1].eol) out.push({ text: "", eol: "" }); break; }
+    out.push({ text: m[1], eol: m[2] });
+    if (!m[2]) break;
+  }
+  if (out.length > 1 && out[out.length - 1].text === "" && out[out.length - 1].eol === "") out.pop();
+  return out;
+}
+const joinLines = (lines) => lines.map((l) => l.text + l.eol).join("");
+function mainEol(lines) {
+  let crlf = 0, lf = 0;
+  for (const l of lines) { if (l.eol === "\r\n") crlf++; else if (l.eol === "\n") lf++; }
+  return crlf > lf ? "\r\n" : "\n";
+}
+
+const KEYS = {
+  card: { enable: ["second_screen", "card"], position: ["second_screen", "card_position"] },
+  screen: { resolution: ["second_screen", "resolution"], fps: ["second_screen", "fps"], physical_size: ["second_screen", "physical_size"] },
+  rgi: { enable: null, opacity: null, black_frame: null },
+  siri: { short_press: null },
+};
+const LEGACY = { second_screen: ["card", "card_position", "resolution", "fps", "physical_size"] };
+
+/* Replace only the value part of one key line: keep spacing and the inline comment. */
+function replaceValue(text, newVal) {
+  const eq = text.indexOf("=");
+  let c1 = text.indexOf(";"), c2 = text.indexOf("#"), cpos = -1;
+  if (c1 >= 0 && c2 >= 0) cpos = Math.min(c1, c2); else cpos = Math.max(c1, c2);
+  if (cpos >= 0 && cpos < eq) cpos = -1;
+  const end = cpos >= 0 ? cpos : text.length;
+  const seg = text.slice(eq + 1, end);
+  const lead = seg.trim() === "" ? " " : seg.match(/^[ \t]*/)[0];
+  const trail = cpos >= 0 ? (seg.match(/[ \t]*$/)[0] || " ") : "";
+  return text.slice(0, eq + 1) + lead + newVal + trail + text.slice(end);
+}
+/* Lines after applying edits; edits write the NEW key (new beats the V4.0 alias). */
+function applyEdits(lines) {
+  /* oi = index of the original line (-1 = inserted), so the diff is exact */
+  const out = lines.map((l, i) => ({ text: l.text, eol: l.eol, oi: i }));
+  const eol = mainEol(lines);
+  for (const k of Object.keys(edits)) {
+    const [sec, key] = k.split(".");
+    const val = edits[k];
+    const p = parseIni(out);
+    const hit = iniGet(p, sec, key);
+    if (hit.idx >= 0) { out[hit.idx].text = replaceValue(out[hit.idx].text, val); continue; }
+    const secs = p.sections.filter((s) => s.name === sec);
+    if (secs.length) {
+      const last = secs[secs.length - 1];
+      let at = last.idx;
+      for (const e of p.entries) if (e.sec === sec && e.idx > at) at = e.idx;
+      out.splice(at + 1, 0, { text: key + " = " + val, eol, oi: -1 });
+      if (!out[at].eol) out[at].eol = eol;
+    } else {
+      if (out.length && !out[out.length - 1].eol) out[out.length - 1].eol = eol;
+      out.push({ text: "", eol, oi: -1 }, { text: "[" + sec + "]", eol, oi: -1 }, { text: key + " = " + val, eol, oi: -1 });
+    }
+  }
+  return out;
+}
+/* What the car will parse: the text exactly as it will be saved (UTF-8, no BOM). */
+function carLines() { return applyEdits(original.lines); }
+
+/* ------------------------------------------------------------------ loading */
+function decode(buf) {
+  const b = new Uint8Array(buf);
+  const info = { bom: false, encoding: "utf-8", utf16: false, gbk: false };
+  if (b.length >= 2 && ((b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff))) {
+    info.utf16 = true; info.encoding = b[0] === 0xff ? "utf-16le" : "utf-16be";
+    return { text: new TextDecoder(info.encoding).decode(b), info };
+  }
+  let zeros = 0; for (let i = 0; i < Math.min(b.length, 400); i++) if (b[i] === 0) zeros++;
+  if (zeros > 20) { info.utf16 = true; info.encoding = "utf-16le"; return { text: new TextDecoder("utf-16le").decode(b), info }; }
+  if (b.length >= 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) info.bom = true;
+  let text;
+  try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b); }
+  catch (e) { info.gbk = true; info.encoding = "gb18030"; text = new TextDecoder("gb18030").decode(b); }
+  if (info.bom && text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  return { text, info };
+}
+function loadBuffer(buf, name, kind) {
+  const d = decode(buf);
+  original = { lines: splitLines(d.text), bom: d.info.bom, encoding: d.info.encoding, utf16: d.info.utf16, gbk: d.info.gbk, name: name || "config.ini" };
+  edits = {};
+  sourceKind = kind;
+  if (kind === "server" || kind === "handle" || kind === "dir") $("loadbar").classList.add("hidden");
+  $("srcLabel").textContent = {
+    server: "正在编辑 " + ((serverInfo && serverInfo.ini) || "同目录的 config.ini") + "（config-editor.cmd）",
+    auto: "已读到同目录的 config.ini（只读）", handle: "正在编辑 " + original.name + "（浏览器已授权）",
+    dir: "正在编辑所选文件夹里的 config.ini（浏览器已授权）", file: "已读取 " + original.name + "（只读副本，改完要下载）",
+    drop: "已读取拖入的 " + original.name + "（只读副本，改完要下载）", default: "正在显示内置的默认 config.ini",
+  }[kind] || "";
+  render();
+}
+function loadDefault() {
+  const t = $("default-ini").textContent.replace(/^\n/, "");
+  loadBuffer(new TextEncoder().encode(t).buffer, "config.ini", "default");
+}
+async function tryAutoLoad() {
+  try {
+    const r = await fetch("config.ini", { cache: "no-store" });
+    if (r.ok) { loadBuffer(await r.arrayBuffer(), "config.ini", "auto"); return true; }
+  } catch (e) { /* file:// in Chrome/Edge/Firefox */ }
+  if (location.protocol === "file:") {
+    const ok = await new Promise((resolve) => {
+      try {
+        const x = new XMLHttpRequest();
+        x.open("GET", "config.ini", true);
+        x.responseType = "arraybuffer";
+        x.onload = () => { if ((x.status === 0 || x.status === 200) && x.response && x.response.byteLength) { loadBuffer(x.response, "config.ini", "auto"); resolve(true); } else resolve(false); };
+        x.onerror = () => resolve(false);
+        x.send();
+      } catch (e) { resolve(false); }
+    });
+    if (ok) return true;
+  }
+  return false;
+}
+/* ------------------------------------------------------------------ connection to config.ini + automatic save
+   channel "server": 127.0.0.1 helper launcher (config-editor.cmd).  Dropped on 2026-11-03: only this one
+                     HTML ships, TOKEN is always empty, so this channel is never entered.
+   channel "fsa":    File System Access handle (Chrome / Edge): chosen once, remembered in IndexedDB
+   channel "none":   not connected (read-only copy / default): changes can only be downloaded */
+const TOKEN = "";
+let channel = "none", canWrite = false, permPromise = null, staleServer = false, gone = false, serverFails = 0;
+let known = null;            /* {exists?, mtime, size} of config.ini as this page last read or wrote it */
+let diskBytes = null;        /* exact bytes on disk as this page last read or wrote them */
+let openedBytes = null;      /* bytes when this file was first read (恢复到打开时的内容) */
+let savedEdits = {};         /* edits as last written */
+let resumeHandles = null, serverInfo = null, lastSaved = null, conflicts = 0;
+let saveTimer = 0, saving = false, saveAgain = false;
+const sameBytes = (a, b) => { if (!a || !b || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+const linked = () => channel === "server" || channel === "fsa";
+function api(method, name, body, headers) {
+  return fetch("__altscreen/" + name, { method, body, cache: "no-store", headers: Object.assign({ "X-AltScreen-Token": TOKEN }, headers || {}) });
+}
+const baseHeader = () => (known && known.exists !== false ? known.mtime + ":" + known.size : "none");
+
+/* File handles survive in IndexedDB (Chrome/Edge). */
+function idb() {
+  return new Promise((res, rej) => {
+    try { const q = indexedDB.open("altscreen-config-editor", 1); q.onupgradeneeded = () => q.result.createObjectStore("h"); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }
+    catch (e) { rej(e); }
+  });
+}
+async function idbPut(k, v) { try { const db = await idb(); const t = db.transaction("h", "readwrite"); t.objectStore("h").put(v, k); } catch (e) {} }
+async function idbGet(k) { try { const db = await idb(); return await new Promise((res) => { const q = db.transaction("h").objectStore("h").get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch (e) { return null; } }
+
+/* config.ini + the RGI/ pack rule of altscreen_config_rgi.sh + the SD rule of cfg_sync_rgi.
+   dirs = [{name, manifest}] for every folder under RGI/ (manifest = manifest.ini text or null). */
+function rgiInfoFrom(hasToolboxAlt, hasRgi, dirs) {
+  const info = { hasToolboxAlt, hasRgi, packs: [], chosen: null };
+  const names = dirs.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const d of names) {
+    const n = d.name, man = d.manifest;
+    if (n === "" || n[0] === "." || n === "tools" || man === null || man === undefined) continue;
+    let sec = "", en = 1, fmt = 0;
+    for (let line of man.split(/\n/)) {
+      line = line.replace(/\r$/, "").replace(/^[ \t]+/, "").replace(/[ \t]+$/, "");
+      if (line === "" || line[0] === ";" || line[0] === "#") continue;
+      if (line[0] === "[") { sec = lowerA(line.slice(1)).replace(/\].*$/, ""); continue; }
+      if (sec !== "pack") continue;
+      const eq = line.indexOf("="); if (eq < 0) continue;
+      const k = lowerA(line.slice(0, eq)).replace(/[ \t]+$/, ""), v = lowerA(line.slice(eq + 1)).replace(/^[ \t]+/, "");
+      if (k === "enabled" && ["0", "false", "off", "no"].includes(v)) en = 0;
+      else if (k === "enabled" && ["1", "true", "on", "yes"].includes(v)) en = 1;
+      else if (k === "format") { const x = parseFloat(v); fmt = Number.isNaN(x) ? 0 : x; }
+    }
+    const st = !en ? "disabled" : (fmt === 1 || fmt === 2) ? "ok" : "format_" + fmt;
+    info.packs.push({ name: n, fmt, st });
+    if (!info.chosen && st === "ok") info.chosen = { name: n, fmt };
+  }
+  return info;
+}
+async function scanDir(dh) {
+  let hasToolboxAlt = false, rgi = null;
+  try { const tb = await dh.getDirectoryHandle("Toolbox"); await tb.getDirectoryHandle("carplay_alt_screen"); hasToolboxAlt = true; } catch (e) {}
+  try { rgi = await dh.getDirectoryHandle("RGI"); } catch (e) {}
+  const dirs = [];
+  if (rgi) {
+    for await (const [n, h] of rgi.entries()) {
+      if (h.kind !== "directory") continue;
+      let man = null;
+      try { man = await (await (await h.getFileHandle("manifest.ini")).getFile()).text(); } catch (e) {}
+      dirs.push({ name: n, manifest: man });
+    }
+  }
+  return rgiInfoFrom(hasToolboxAlt, !!rgi, dirs);
+}
+function applyDirPack() {
+  if (!dirInfo) { pack.detected = null; return; }
+  if (dirInfo.chosen) { pack.on = true; pack.fmt = dirInfo.chosen.fmt; } else pack.on = false;
+  pack.detected = dirInfo;
+}
+
+/* Take the bytes on disk as the new base. keep = edits not saved yet (they are applied on top again). */
+function adoptDisk(bytes, name, kind, stat, keep) {
+  const copy = bytes.slice();
+  loadBuffer(copy.buffer, name, kind);
+  diskBytes = copy; known = stat; savedEdits = {};
+  if (!openedBytes) openedBytes = copy;
+  if (keep && Object.keys(keep).length) { edits = Object.assign({}, keep); render(); }
+}
+function unlink() {
+  if (channel === "server" && !gone) { try { fetch("__altscreen/bye", { method: "POST", keepalive: true, headers: { "X-AltScreen-Token": TOKEN } }); } catch (e) {} }
+  clearTimeout(saveTimer); saveTimer = 0;
+  channel = "none"; fileHandle = null; canWrite = false; known = null; diskBytes = null; openedBytes = null; savedEdits = {};
+  dirInfo = null; pack.detected = null; lastSaved = null;
+}
+async function linkHandle(fh, dh, kind) {
+  const f = await fh.getFile();                 /* throws when the SD card / file is not there */
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  let rw = false;
+  try { rw = (await fh.queryPermission({ mode: "readwrite" })) === "granted"; } catch (e) {}
+  let info = null;
+  if (dh) { try { info = await scanDir(dh); } catch (e) {} }
+  unlink();
+  channel = "fsa"; fileHandle = fh; canWrite = rw;
+  dirInfo = info; applyDirPack();
+  if (dh) cpLinkDir(dh, true).catch(() => {});   /* the SD root also gives the RGI pack */
+  adoptDisk(bytes, f.name, kind, { mtime: f.lastModified, size: f.size });
+  hideOverlay();
+  status(canWrite ? "linked" : "needperm");
+}
+async function pickFile() {
+  if (!window.showOpenFilePicker) { $("fileInput").click(); return; }
+  let fh;
+  try { [fh] = await window.showOpenFilePicker({ id: "altscreen-ini", types: [{ description: "config.ini", accept: { "text/plain": [".ini"] } }] }); }
+  catch (e) { if (!(e && e.name === "AbortError")) flash("打不开选择窗口（" + (e && e.name) + "）"); return; }
+  try { await linkHandle(fh, null, "handle"); await idbPut("file", fh); await idbPut("dir", null); }
+  catch (e) { flash("读不了这个文件（" + (e && e.name) + "）"); return; }
+  if (!canWrite) ensureWrite();                 /* only works while the pick still counts as a click; otherwise the first edit asks */
+}
+async function pickDir() {
+  if (!window.showDirectoryPicker) return pickFile();
+  let dh, fh;
+  try { dh = await window.showDirectoryPicker({ id: "altscreen-sd", mode: "readwrite" }); }
+  catch (e) { if (!(e && e.name === "AbortError")) flash("打不开这个文件夹（" + (e && e.name) + "），请改为选 config.ini 文件"); return; }
+  try { fh = await dh.getFileHandle("config.ini"); }
+  catch (e) { flash("这个文件夹里没有 config.ini：请选 SD 卡根目录（和 Toolbox 文件夹同级），或者直接选 config.ini 文件"); return; }
+  try { await linkHandle(fh, dh, "dir"); await idbPut("dir", dh); await idbPut("file", fh); }
+  catch (e) { flash("读不了这个文件夹里的 config.ini（" + (e && e.name) + "）"); }
+}
+async function tryResume() {
+  const fh = await idbGet("file");
+  if (!fh || !fh.queryPermission) return "none";
+  const dh = await idbGet("dir");
+  resumeHandles = { fh, dh: dh || null };
+  let st = "prompt";
+  try { st = await fh.queryPermission({ mode: "readwrite" }); } catch (e) {}
+  if (st !== "granted") { try { if ((await fh.queryPermission({ mode: "read" })) === "granted") st = "read"; } catch (e) {} }
+  if (st === "granted" || st === "read") {
+    try { await linkHandle(fh, dh || null, dh ? "dir" : "handle"); return "linked"; }
+    catch (e) { return "missing"; }
+  }
+  return "prompt";
+}
+/* Must run inside a click: requestPermission needs a user gesture. */
+function resumeClick() {
+  if (!resumeHandles) { pickFile(); return; }
+  const { fh, dh } = resumeHandles;
+  let p;
+  try { p = (dh || fh).requestPermission({ mode: "readwrite" }); } catch (e) { pickFile(); return; }
+  Promise.resolve(p).then(async (s) => {
+    if (s !== "granted") { showOverlay("first", "浏览器没有允许读取上次的文件，请重新选一次。"); return; }
+    try { await linkHandle(fh, dh, dh ? "dir" : "handle"); }
+    catch (e) { showOverlay("first", "上次的 config.ini 现在打不开（SD 卡没插、换了盘符，或者文件被移走了），请重新选一次。"); }
+  }, () => showOverlay("first", "浏览器拒绝了读取，请重新选一次。"));
+}
+async function connectServer() {
+  const r = await api("GET", "hello");
+  if (!r.ok) return false;
+  const h = await r.json();
+  if (!h || h.app !== "altscreen-config-editor") return false;
+  unlink();
+  channel = "server"; canWrite = true; serverInfo = h; gone = false;
+  dirInfo = rgiInfoFrom(!!h.rgi.hasToolboxAlt, !!h.rgi.hasRgi, h.rgi.dirs || []); applyDirPack();
+  if (h.stat.exists) {
+    const d = await readDisk();
+    adoptDisk(d.bytes, "config.ini", "server", d.stat);
+    status("linked");
+  } else {
+    loadDefault();
+    sourceKind = "server"; known = h.stat; diskBytes = null;
+    $("srcLabel").textContent = "同目录还没有 config.ini：显示的是默认内容，改任意一项就会新建 " + h.ini;
+    status("newfile");
+  }
+  $("loadbar").classList.add("hidden");
+  hideOverlay();
+  return true;
+}
+async function readDisk() {
+  if (channel === "server") {
+    const r = await api("GET", "config");
+    if (r.status === 404) return { bytes: null, stat: { exists: false, mtime: 0, size: 0 } };
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    return { bytes, stat: { exists: true, mtime: +r.headers.get("X-AltScreen-Mtime"), size: +r.headers.get("X-AltScreen-Size") } };
+  }
+  if (channel === "fsa" && fileHandle) {
+    const f = await fileHandle.getFile();
+    return { bytes: new Uint8Array(await f.arrayBuffer()), stat: { mtime: f.lastModified, size: f.size } };
+  }
+  return null;
+}
+/* {conflict:true[, bytes, stat]} when config.ini changed on disk since this page read or wrote it. */
+async function writeBytes(bytes) {
+  if (channel === "server") {
+    const r = await api("PUT", "config", bytes, { "X-AltScreen-Base": baseHeader(), "Content-Type": "application/octet-stream" });
+    if (r.status === 409) return { conflict: true };
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    known = await r.json();
+    return { ok: true };
+  }
+  const f0 = await fileHandle.getFile();
+  if (known && (f0.lastModified !== known.mtime || f0.size !== known.size)) {
+    const b0 = new Uint8Array(await f0.arrayBuffer());
+    if (!sameBytes(b0, diskBytes)) return { conflict: true, bytes: b0, stat: { mtime: f0.lastModified, size: f0.size } };
+  }
+  const w = await fileHandle.createWritable();
+  try { await w.write(bytes); await w.close(); }
+  catch (e) { try { await w.abort(); } catch (e2) {} throw e; }
+  const f = await fileHandle.getFile();
+  known = { mtime: f.lastModified, size: f.size };
+  return { ok: true };
+}
+/* Chrome / Edge ask for write access once; the request has to start inside a click or key press. */
+function ensureWrite() {
+  if (channel === "server") return Promise.resolve(!gone);
+  if (channel !== "fsa" || !fileHandle) return Promise.resolve(false);
+  if (canWrite) return Promise.resolve(true);
+  if (permPromise) return permPromise;
+  let p;
+  try { p = fileHandle.requestPermission({ mode: "readwrite" }); } catch (e) { return Promise.resolve(false); }
+  status("asking");
+  permPromise = Promise.resolve(p).then(
+    (s) => { canWrite = s === "granted"; status(canWrite ? "linked" : "denied"); return canWrite; },
+    () => { status("needperm"); return false; }
+  ).finally(() => { permPromise = null; });
+  return permPromise;
+}
+const dirtyKeys = () => Object.keys(edits).filter((k) => edits[k] !== savedEdits[k]);
+function badKeys(R) {
+  const b = new Set();
+  if (R.card.badEnable) b.add("card.enable");
+  if (R.card.badPos) b.add("card.position");
+  for (const k of R.screen.bad) b.add("screen." + k);
+  for (const k of R.rgi.bad) b.add("rgi." + k);
+  if (R.siri.bad) b.add("siri.short_press");
+  return b;
+}
+function textWith(ed) { const keep = edits; edits = ed; try { return joinLines(applyEdits(original.lines)); } finally { edits = keep; } }
+/* What the next save writes: values filled in wrongly are held back (the last saved value stays on disk). */
+function pendingWrite() {
+  const bad = badKeys(lastR || evaluate(parseIni(carLines()), pack));
+  const held = dirtyKeys().filter((k) => bad.has(k));
+  const ed = Object.assign({}, edits);
+  for (const k of held) { if (Object.prototype.hasOwnProperty.call(savedEdits, k)) ed[k] = savedEdits[k]; else delete ed[k]; }
+  return { ed, held, bytes: new TextEncoder().encode(textWith(ed)) };
+}
+function scheduleSave(delay) {
+  clearTimeout(saveTimer); saveTimer = 0;
+  if (!original) return;
+  if (!linked()) { status(sourceKind === "default" && !Object.keys(edits).length ? "readonly" : "manual"); return; }
+  if (gone) { status("gone"); return; }
+  saveTimer = setTimeout(() => { saveTimer = 0; saveNow(); }, delay || 0);
+  if (delay > 0) status("pending");
+}
+async function saveNow() {
+  clearTimeout(saveTimer); saveTimer = 0;
+  if (!original || gone || !linked()) return;
+  if (saving) { saveAgain = true; return; }
+  if (channel === "fsa" && !canWrite) { status(permPromise ? "asking" : "needperm"); return; }
+  const p = pendingWrite();
+  if (sameBytes(p.bytes, diskBytes)) { savedEdits = p.ed; status(p.held.length ? "held" : (lastSaved ? "saved" : "linked"), p.held); drawDiff(); return; }
+  saving = true; status("saving");
+  let retry = false;
+  try {
+    const r = await writeBytes(p.bytes);
+    if (r.conflict) {
+      const d = r.bytes ? { bytes: r.bytes, stat: r.stat } : await readDisk();
+      if (d && d.bytes) await reloadExternal(d.bytes, d.stat);
+      else { known = d ? d.stat : known; diskBytes = null; }
+      retry = ++conflicts <= 3;
+      if (!retry) { conflicts = 0; status("error", { message: "config.ini 一直在被别的程序修改" }); }
+    } else {
+      conflicts = 0;
+      diskBytes = p.bytes; savedEdits = p.ed; lastSaved = new Date();
+      original.bom = false; original.utf16 = false; original.gbk = false;     /* the disk copy is now UTF-8 without BOM */
+      render();
+      status(p.held.length ? "held" : "saved", p.held);
+    }
+  } catch (e) {
+    if (channel === "server" && e instanceof TypeError) { gone = true; status("gone"); }
+    else if (e && e.name === "NotAllowedError") { canWrite = false; status("denied"); }
+    else status("error", e);
+  } finally {
+    saving = false;
+    if (retry || saveAgain) { saveAgain = false; scheduleSave(0); }
+  }
+}
+/* config.ini changed outside this page (Notepad, another tab): take it as the new base, keep unsaved edits. */
+async function reloadExternal(bytes, stat) {
+  if (sameBytes(bytes, diskBytes)) { known = stat; return false; }
+  const keep = {};
+  for (const k of dirtyKeys()) keep[k] = edits[k];
+  adoptDisk(bytes, original.name, sourceKind, stat, keep);
+  status("external");
+  if (Object.keys(keep).length) scheduleSave(300);
+  return true;
+}
+async function revertToOpened() {
+  if (saving) { status("saving"); return; }
+  clearTimeout(saveTimer); saveTimer = 0;
+  saving = true; status("saving");
+  try {
+    let r = await writeBytes(openedBytes);
+    if (r.conflict) {
+      const d = r.bytes ? { bytes: r.bytes, stat: r.stat } : await readDisk();
+      known = d.stat; diskBytes = d.bytes;
+      r = await writeBytes(openedBytes);
+    }
+    if (r.conflict) throw new Error("config.ini 正在被别的程序修改");
+    adoptDisk(openedBytes, original.name, sourceKind, known);
+    lastSaved = new Date();
+    status("saved");
+  } catch (e) { status("error", e); }
+  finally { saving = false; }
+}
+/* Every 2 s while the tab is visible: pick up changes made outside this page; detect a closed helper window. */
+async function poll() {
+  if (!original || saving || saveTimer || gone || document.hidden || !linked()) return;
+  if (channel === "server") {
+    let st;
+    try { const r = await api("GET", "stat"); if (!r.ok) throw new Error("HTTP " + r.status); st = await r.json(); serverFails = 0; }
+    catch (e) { if (++serverFails >= 2) { gone = true; status("gone"); drawDiff(); } return; }
+    const was = known && known.exists !== false;
+    if (was === st.exists && (!st.exists || (st.mtime === known.mtime && st.size === known.size))) return;
+    if (!st.exists) { known = st; diskBytes = null; status("missing"); return; }
+    if (saving || saveTimer) return;
+    let d = null;
+    try { d = await readDisk(); } catch (e) { return; }
+    if (d && d.bytes) await reloadExternal(d.bytes, d.stat);
+    return;
+  }
+  let f;
+  try { f = await fileHandle.getFile(); }
+  catch (e) { if (e && e.name === "NotFoundError") status("missing"); return; }
+  if (known && f.lastModified === known.mtime && f.size === known.size) return;
+  if (saving || saveTimer) return;
+  await reloadExternal(new Uint8Array(await f.arrayBuffer()), { mtime: f.lastModified, size: f.size });
+}
+
+/* ------------------------------------------------------------------ status line, first-use overlay */
+const KEY_NAMES = { "card.enable": "显示卡片", "card.position": "卡片位置", "screen.resolution": "画面精度", "screen.fps": "帧率",
+  "screen.physical_size": "物理尺寸", "rgi.enable": "RGI 开关", "rgi.black_frame": "原车黑框", "rgi.opacity": "黑底透明度", "siri.short_press": "Siri 短按" };
+function status(st, x) {
+  const M = {
+    linked: ["ok", "已连接 config.ini，改了自动保存"],
+    newfile: ["warn", "同目录还没有 config.ini，改任意一项就会新建"],
+    pending: ["", "马上自动保存…"],
+    saving: ["", "正在保存…"],
+    saved: ["ok", "✓ 已自动保存" + (lastSaved ? "（" + lastSaved.toLocaleTimeString() + "）" : "")],
+    held: ["bad", "这几项填得不对，没有保存：" + (Array.isArray(x) ? x : []).map((k) => KEY_NAMES[k] || k).join("、") + "。改正后自动保存"],
+    asking: ["warn", "请在浏览器弹出的提示里点“允许”，之后改动自动保存"],
+    needperm: ["warn", "还差一步：改任意一项时，浏览器会问一次能不能保存，点“允许”"],
+    denied: ["bad", "浏览器没有允许写入，改动还没保存：点“立即保存”再试一次"],
+    manual: ["warn", "没连接 config.ini，不能自动保存：改完点“下载 config.ini”"],
+    readonly: ["warn", "没连接 config.ini：现在显示的是内置默认配置"],
+    missing: ["bad", channel === "server" ? "config.ini 不见了（被删了或改名了）：再改任意一项会重新建一个" : "SD 卡上的 config.ini 找不到了（SD 卡拔了、换了盘符或文件被移走）：请重新连接"],
+    gone: ["bad", "config-editor.cmd 的窗口已经关了，改动不会再保存：重新双击 config-editor.cmd"],
+    external: ["warn", "config.ini 被别的程序改过，已重新读取"],
+    error: ["bad", "保存失败（" + ((x && typeof x === "object" && (x.message || x.name)) || "未知错误") + "）：可以点“下载 config.ini”手动保存"],
+    note: ["warn", String(x || "")],
+  };
+  const m = M[st] || ["", ""];
+  $("saveDot").textContent = m[1];
+  $("saveDot").className = "pill" + (m[0] ? " " + m[0] : "");
+  $("saveState").textContent = m[1];
+}
+let ovMode = "";
+function showOverlay(mode, extra) {
+  ovMode = mode;
+  let title, text, btns, tip = "";
+  if (mode === "resume") {
+    title = "接着编辑上次的 config.ini";
+    text = "浏览器规定：网页每次重新打开，要先点一下才能再读写硬盘上的文件。<b>点这里任意位置</b>就行。弹出的提示里如果有“<b>每次访问都允许</b>”，选它，以后打开就不用再点。";
+    btns = [["ovGo", "继续编辑", "primary big"], ["ovOther", "换一个 config.ini", ""], ["ovSkip", "先不连接，只看看", ""]];
+  } else if (mode === "stale") {
+    title = "config-editor.cmd 的窗口已经关了";
+    text = "这个页面是 config-editor.cmd 打开的，那个黑色窗口关掉后，页面就读不到也存不了 config.ini。重新双击 <code>config-editor.cmd</code> 就好，它会打开一个新页面。";
+    btns = [["ovGo", "改用浏览器授权：选择 config.ini", "primary"], ["ovSkip", "先不连接，只看看", ""]];
+    tip = "";
+  } else {
+    title = "第一次使用：指一下 SD 卡上的 config.ini";
+    text = "直接双击打开的网页，浏览器不允许它自己读写硬盘上的文件，所以要你指一下文件，<b>只需要这一次</b>：点下面的按钮，在弹出的窗口里选中和本页面放在一起的 <code>config.ini</code>。以后打开会自动读取，改了自动保存。";
+    btns = [["ovGo", "选择 config.ini", "primary big"], ["ovDir", "选整个文件夹（能识别 RGI 包）", ""], ["ovSkip", "先不连接，只看看", ""]];
+    tip = "Chrome / Edge 不允许直接选整个盘（比如 <code>E:\\</code>），会提示“包含系统文件”。这时请选 config.ini 文件，或者把 config.ini 拖到本页面上。";
+  }
+  $("ovTitle").textContent = title;
+  $("ovText").innerHTML = text;
+  $("ovNote").textContent = extra || ""; $("ovNote").classList.toggle("hidden", !extra);
+  $("ovRow").innerHTML = btns.map(([id, t, c]) => "<button id='" + id + "' class='" + c + "'>" + t + "</button>").join("");
+  $("ovTip").innerHTML = tip; $("ovTip").classList.toggle("hidden", !tip);
+  $("ov").classList.remove("hidden");
+}
+function hideOverlay() { $("ov").classList.add("hidden"); }
+function flash(msg) {
+  if (!$("ov").classList.contains("hidden")) { $("ovNote").textContent = msg; $("ovNote").classList.remove("hidden"); }
+  else status("note", msg);
+}
+function showLoadbar(kind) {
+  $("loadWhy").textContent = kind === "nofsa"
+    ? "这个浏览器（Firefox、Safari 等）不能把改动直接写回硬盘上的文件，所以不能自动保存：先选择或拖入 config.ini，改完点“下载 config.ini”，再放回 SD 卡根目录。想自动保存：用 Chrome 或 Edge 打开本页。"
+    : "还没连接 config.ini，所以改了不会自动保存。点“连接 config.ini”选一次文件就能自动保存。";
+  $("btnPick").classList.toggle("hidden", !window.showOpenFilePicker);
+  $("btnResume").classList.toggle("hidden", !resumeHandles);
+  $("loadbar").classList.remove("hidden");
+}
+
+/* ------------------------------------------------------------------ validation messages for the file itself */
+function fileIssues(lines) {
+  const out = [];
+  if (original.utf16) out.push(["bad", "<b>这个文件是 UTF-16（记事本的“Unicode”）编码，车机会把整个文件当成看不懂，全部按默认值。</b>下面显示的是保存后的效果：保存时（改任意一项，或点“立即保存”）会改成 UTF-8，问题随之消失。"]);
+  if (original.gbk) out.push(["warn", "文件不是 UTF-8（可能是 GBK）。数值都是英文所以照样生效，只是中文注释在别的电脑上可能乱码；保存时（改任意一项，或点“立即保存”）会转成 UTF-8。"]);
+  if (original.bom) {
+    const first = cfgLine(lines[0] ? lines[0].text : "");
+    if (first[0] === "[") out.push(["bad", "<b>文件开头有 UTF-8 BOM，而且第一行就是节名 " + esc(first) + "：按现在的文件，车机认不出这个节，这一节的设置全部不生效。</b>下面显示的是保存后的效果：保存时（改任意一项，或点“立即保存”）会去掉 BOM，这一节就会生效。"]);
+    else out.push(["info", "文件开头有 UTF-8 BOM。第一行是注释，所以不影响；保存时（改任意一项，或点“立即保存”）会去掉。"]);
+  }
+  const known = { card: ["enable", "position"], screen: ["resolution", "fps", "physical_size"], rgi: ["enable", "opacity", "black_frame"], siri: ["short_press"], second_screen: LEGACY.second_screen };
+  let cur = "";
+  lines.forEach((ln, i) => {
+    const raw = ln.text, line = cfgLine(raw), no = i + 1;
+    if (line === "") {
+      const t = raw.replace(/^[ \t]+/, "");
+      if (t && t[0] !== ";" && t[0] !== "#" && /＝/.test(raw)) out.push(["bad", "第 " + no + " 行用了全角等号“＝”，车机会忽略这一行：<code>" + esc(raw.trim()) + "</code>"]);
+      return;
+    }
+    if (line[0] === "[") {
+      cur = trimST(lowerA(line.slice(1)).replace(/\].*$/, ""));
+      if (!(cur in known)) out.push(["warn", "第 " + no + " 行的节 <code>[" + esc(cur) + "]</code> 车机不认识，里面的内容会被忽略。"]);
+      return;
+    }
+    const eq = line.indexOf("=");
+    if (eq < 0) {
+      if (/＝/.test(line)) out.push(["bad", "第 " + no + " 行用了全角等号“＝”，车机会忽略这一行：<code>" + esc(raw.trim()) + "</code>"]);
+      else if (/^[［【]/.test(line)) out.push(["bad", "第 " + no + " 行的节名用了全角括号，车机认不出：<code>" + esc(raw.trim()) + "</code>"]);
+      else out.push(["warn", "第 " + no + " 行没有“=”，车机会忽略：<code>" + esc(raw.trim()) + "</code>"]);
+      return;
+    }
+    const key = trimST(lowerA(line.slice(0, eq))), val = trimST(line.slice(eq + 1));
+    if (cur === "") { out.push(["warn", "第 " + no + " 行不在任何节里，车机会忽略：<code>" + esc(raw.trim()) + "</code>"]); return; }
+    if (cur in known && !known[cur].includes(key)) out.push(["warn", "第 " + no + " 行的键 <code>" + esc(key) + "</code> 在 [" + esc(cur) + "] 里没有用，会被忽略。"]);
+    if (/[^\x00-\x7f]/.test(val)) out.push(["bad", "第 " + no + " 行的值里有中文或全角字符（比如全角分号“；”不会被当成注释），车机读不懂，会退回默认值：<code>" + esc(raw.trim()) + "</code>"]);
+  });
+  const p = parseIni(lines);
+  for (const [nk, ok] of [["card.enable", "card"], ["card.position", "card_position"], ["screen.resolution", "resolution"], ["screen.fps", "fps"], ["screen.physical_size", "physical_size"]]) {
+    const [s, k] = nk.split(".");
+    const o = iniGet(p, "second_screen", ok), n = iniGet(p, s, k);
+    if (o.v !== "" && n.v !== "") out.push(["info", "V4.0 旧写法 <code>[second_screen] " + ok + "</code> 和新写法 <code>[" + s + "] " + k + "</code> 都写了，以新写法为准。"]);
+    else if (o.v !== "") out.push(["info", "使用的是 V4.0 旧写法 <code>[second_screen] " + ok + "</code>，仍然有效（日志记 alias=）；在这里修改会写成新写法。"]);
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ rendering */
+const BADGE = (el, text, cls) => { el.textContent = text; el.className = "badge" + (cls ? " " + cls : ""); };
+function rawNote(el, raw, extra) {
+  const v = raw.v;
+  if (v === "") el.innerHTML = "文件里没写，按默认值" + (extra ? "。" + extra : "");
+  else el.innerHTML = "文件里写的是 <code>" + esc(v) + "</code>" + (raw.alias ? "（V4.0 旧写法）" : "") + (extra ? "。" + extra : "");
+}
+function setSeg(id, v) { for (const b of $(id).querySelectorAll("button")) b.classList.toggle("on", b.dataset.v === String(v)); }
+
+let lastR = null;
+function render() {
+  if (!original) return;
+  const lines = carLines();
+  const p = parseIni(lines);
+  const R = evaluate(p, pack);
+  lastR = R;
+  /* issues */
+  const iss = fileIssues(lines);
+  $("issues").innerHTML = iss.map(([c, t]) => '<div class="msg ' + c + '">' + t + "</div>").join("");
+  /* card */
+  $("cardEnable").checked = R.card.enable === "on";
+  $("cardEnableTxt").textContent = R.card.enable === "on" ? "开启" : "关闭";
+  BADGE($("bCardEnable"), "车机：enable=" + R.card.enable + (R.card.badEnable ? "（读不懂，按默认）" : ""), R.card.badEnable ? "bad" : "");
+  rawNote($("rCardEnable"), R.card.raw.enable, R.card.badEnable ? "<b style='color:var(--bad)'>读不懂，按默认开启</b>" : "");
+  setSeg("cardPos", R.card.position);
+  for (const b of $("cardPos").querySelectorAll("button")) b.disabled = R.card.enable !== "on";
+  BADGE($("bCardPos"), "车机：position=" + R.card.position + (R.card.badPos ? "（读不懂，按 left）" : ""), R.card.badPos ? "bad" : "");
+  rawNote($("rCardPos"), R.card.raw.position, R.card.badPos ? "<b style='color:var(--bad)'>只认 left / right / top，按 left 处理</b>" : (R.card.enable !== "on" ? "卡片关闭时这一项不起作用" : ""));
+  /* screen */
+  const S = R.screen;
+  if (document.activeElement !== $("res")) $("res").value = S.raw.resolution.v || "1440x455";
+  if (document.activeElement !== $("phys")) $("phys").value = S.raw.physical_size.v || "200x75";
+  if (document.activeElement !== $("fps")) $("fps").value = S.raw.fps.v !== "" && /^[0-9]+$/.test(S.raw.fps.v) ? S.raw.fps.v : S.fps;
+  $("fpsRange").value = S.fps;
+  $("fpsCap").textContent = S.fps >= 60 ? "小球按屏幕刷新率移动：60 = 不限制" : "小球每秒只更新 " + S.fps + " 次：数值越低越卡顿（示意）";
+  const resBad = S.bad.includes("resolution"), physBad = S.bad.includes("physical_size"), fpsBad = S.bad.includes("fps");
+  BADGE($("bRes"), "车机：" + S.resolution.join("x") + (resBad ? "（退回默认）" : ""), resBad ? "bad" : "");
+  BADGE($("bFps"), "车机：" + S.fps + (S.fps >= 60 ? "（不限制）" : "") + (fpsBad ? "（退回默认）" : ""), fpsBad ? "bad" : (S.raw.fps.v !== "" && +S.raw.fps.v !== S.fps ? "warn" : ""));
+  BADGE($("bPhys"), "车机：" + S.physical.join("x") + (physBad ? "（退回默认）" : ""), physBad ? "bad" : "");
+  $("res").classList.toggle("badin", resBad); $("phys").classList.toggle("badin", physBad); $("fps").classList.toggle("badin", fpsBad);
+  rawNote($("rRes"), S.raw.resolution); rawNote($("rFps"), S.raw.fps); rawNote($("rPhys"), S.raw.physical_size);
+  $("vRes").className = "vmsg"; $("vRes").innerHTML = "";
+  if (resBad) {
+    const wh = cfgWxH(S.raw.resolution.v);
+    if (S.resWhy === "ratio" && wh) {
+      const sh = suggestH(wh[0], 1440, 455);
+      $("vRes").className = "vmsg bad";
+      $("vRes").innerHTML = "宽高比不是 1440:455，车机会退回 1440x455。宽 " + wh[0] + " 对应的高应该是 " + sh + "。<button class='suggest' data-fix='res' data-v='" + wh[0] + "x" + sh + "'>改成 " + wh[0] + "x" + sh + "</button>";
+    } else { $("vRes").className = "vmsg bad"; $("vRes").textContent = "格式不对（要写成 宽x高，两个正整数），车机会退回 1440x455。"; }
+  }
+  $("vPhys").className = "vmsg"; $("vPhys").innerHTML = "";
+  if (physBad) {
+    const wh = cfgWxH(S.raw.physical_size.v);
+    if (S.physWhy === "ratio" && wh) {
+      const sh = suggestH(wh[0], 292, 110);
+      $("vPhys").className = "vmsg bad";
+      $("vPhys").innerHTML = "宽高比不是 292:110，车机会退回默认 200x75。宽 " + wh[0] + " 对应的高应该是 " + sh + "。<button class='suggest' data-fix='phys' data-v='" + wh[0] + "x" + sh + "'>改成 " + wh[0] + "x" + sh + "</button>";
+    } else { $("vPhys").className = "vmsg bad"; $("vPhys").textContent = "格式不对（要写成 宽x高，单位毫米），车机会退回默认 200x75。"; }
+  }
+  $("vFps").className = "vmsg"; $("vFps").textContent = "";
+  if (fpsBad) { $("vFps").className = "vmsg bad"; $("vFps").textContent = "只能写整数，车机会退回 30。"; }
+  else if (S.raw.fps.v !== "" && +S.raw.fps.v !== S.fps) { $("vFps").className = "vmsg warn"; $("vFps").textContent = "超出 5–60，车机会夹到 " + S.fps + "。"; }
+  /* rgi */
+  const G = R.rgi;
+  $("rgiEnable").checked = G.enable === 1; $("rgiEnableTxt").textContent = G.enable === 1 ? "开启" : "关闭";
+  $("rgiFrame").checked = G.frame === 1; $("rgiFrameTxt").textContent = G.frame === 1 ? "显示" : "隐藏";
+  if (document.activeElement !== $("op")) $("op").value = G.raw.opacity.v || "1.0";
+  $("opRange").value = +G.opacity;
+  const pk = pack.on;
+  for (const id of ["rgiEnable", "rgiFrame", "opRange", "op"]) $(id).disabled = false;
+  const eBad = G.bad.includes("enable"), fBad = G.bad.includes("black_frame"), oBad = G.bad.includes("opacity");
+  BADGE($("bRgiEnable"), pk ? "被自定义包接管：mode=" + G.mode : "车机：mode=" + G.mode + (eBad ? "（读不懂，按关闭）" : ""), pk ? "warn" : (eBad ? "bad" : ""));
+  BADGE($("bOpacity"), pk ? "不起作用" : (G.mode === "builtin" || G.mode === "builtin_noframe" ? "车机：opacity=" + G.opacity : "RGI 关闭，不写入") + (oBad ? "（读不懂，按 1.000）" : ""), pk ? "warn" : (oBad ? "bad" : ""));
+  BADGE($("bFrame"), pk ? "不起作用" : "车机：kdk_window=" + G.kdk + (fBad ? "（读不懂，按显示）" : ""), pk ? "warn" : (fBad ? "bad" : ""));
+  rawNote($("rRgiEnable"), G.raw.enable); rawNote($("rFrame"), G.raw.black_frame); rawNote($("rOp"), G.raw.opacity);
+  $("vOp").className = "vmsg"; $("vOp").textContent = "";
+  if (oBad) { $("vOp").className = "vmsg bad"; $("vOp").textContent = "不是数字，车机按 1.000（实心黑底）。"; }
+  else if (G.raw.opacity.v !== "" && Math.abs(parseFloat(G.raw.opacity.v) - +G.opacity) > 1e-9 && (parseFloat(G.raw.opacity.v) < 0 || parseFloat(G.raw.opacity.v) > 1)) { $("vOp").className = "vmsg warn"; $("vOp").textContent = "超出 0–1，车机夹到 " + G.opacity + "。"; }
+  $("packOn").checked = pk; setSeg("packFmt", pack.fmt); $("packFmtRow").classList.toggle("hidden", !pk);
+  if (pack.detected) {
+    const d = pack.detected;
+    $("packTxt").innerHTML = d.chosen ? "已在 SD 卡检测到：<code>" + esc(d.chosen.name) + "</code>（格式 " + d.chosen.fmt + "）" :
+      (d.hasRgi ? "SD 卡 RGI 文件夹里没有可用的包" : (d.hasToolboxAlt ? "SD 卡上没有 RGI 文件夹：重启后会清掉车内的包" : "SD 卡上没有 RGI 文件夹（不是本项目的卡，车内副本保留）"));
+  } else $("packTxt").textContent = pk ? "假设 RGI 文件夹里有自定义包（预览）" : "假设 RGI 文件夹里没有自定义包";
+  /* siri */
+  $("siri").checked = R.siri.short_press === "on"; $("siriTxt").textContent = R.siri.short_press === "on" ? "开启" : "关闭";
+  BADGE($("bSiri"), "车机：short_press=" + R.siri.short_press + (R.siri.bad ? "（读不懂，按开启）" : ""), R.siri.bad ? "bad" : "");
+  rawNote($("rSiri"), R.siri.raw);
+  drawCluster(R); drawCanvas(R); drawPhys(R); drawRgi(R); drawSiri(R); drawState(R); drawDiff();
+}
+
+/* ---- cluster preview */
+function svgOpen(vb) { return '<svg viewBox="' + vb + '" class="svgtext" xmlns="http://www.w3.org/2000/svg">'; }
+function T(x, y, s, o) { o = o || {}; return '<text x="' + x + '" y="' + y + '" font-size="' + (o.size || 26) + '" fill="' + (o.fill || "var(--fg)") + '" text-anchor="' + (o.anchor || "middle") + '"' + (o.bold ? ' font-weight="bold"' : "") + ">" + s + "</text>"; }
+function drawCluster(R) {
+  const W = 1440, H = 542, V = 455;
+  const sport = pv.layout === "sport", full = pv.view === "FULL";
+  const cardOn = R.card.enable === "on";
+  const pan = (!full && sport) ? -476 : 0;
+  const base = full ? (cardOn ? RECTS.fullCard : RECTS.fullNoCard) : RECTS.small;
+  const sx = base[0] + pan, sw = base[2];
+  let s = svgOpen("-80 -36 1610 676");
+  s += '<defs><pattern id="hatch" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="16" height="16" fill="var(--crop)"/><line x1="0" y1="0" x2="0" y2="16" stroke="var(--line)" stroke-width="6"/></pattern></defs>';
+  const mapR = pan ? W + pan : W;
+  s += '<rect x="0" y="0" width="' + mapR + '" height="' + V + '" fill="var(--map)"/>';
+  /* a few roads so the map reads as a map */
+  s += '<g stroke="var(--road)" stroke-width="14" fill="none" opacity=".9"><path d="M' + (pan - 40) + ' 360 C ' + (300 + pan) + ' 300, ' + (700 + pan) + ' 420, ' + (1500 + pan) + ' 250"/><path d="M' + (620 + pan) + ' -10 L ' + (760 + pan) + ' 470"/><path d="M' + (pan - 20) + ' 120 L ' + (1460 + pan) + ' 170"/></g>';
+  if (pan) {
+    s += '<rect x="' + mapR + '" y="0" width="' + (W - mapR) + '" height="' + V + '" fill="#05070a"/>';
+    s += T((mapR + W) / 2, 400, "这里没有地图", { fill: "#9aa6b4", size: 24 });
+    s += T(mapR / 2, 30, "← 运动小布局：整幅地图左移 476", { fill: "var(--mute)", size: 24 });
+  }
+  s += '<rect x="0" y="' + V + '" width="' + W + '" height="' + (H - V) + '" fill="url(#hatch)"/>';
+  s += T(W / 2, V + 54, "455–542：裁掉，不上仪表", { fill: "var(--mute)", size: 24 });
+  s += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="none" stroke="var(--dash)" stroke-width="3"/>';
+  /* RGI box where the arrow sits */
+  if (R.rgi.mode !== "off") {
+    const box = (sport && !full) ? [984, 139, 328, 180] : [1091, 110, 210, 153];
+    if (!(R.rgi.mode === "pack_glass")) s += '<rect x="' + box[0] + '" y="' + box[1] + '" width="' + box[2] + '" height="' + box[3] + '" fill="none" stroke="var(--rgi)" stroke-width="4" stroke-dasharray="12 8"/>' + T(box[0] + box[2] / 2, box[1] + box[3] + 30, "RGI 箭头", { fill: "var(--rgi)", size: 22 });
+  }
+  s += '<rect x="' + sx + '" y="72" width="' + sw + '" height="378" fill="var(--safebg)" stroke="var(--safe)" stroke-width="5"/>';
+  const showCard = full && cardOn;
+  if (showCard) {
+    let cx, cy = 90, cw = 250, ch = 172;
+    if (R.card.position === "left") cx = sx + 18; else if (R.card.position === "right") cx = sx + sw - 18 - cw; else { cx = sx + 18; cw = sw - 36; ch = 100; }
+    s += '<rect x="' + cx + '" y="' + cy + '" width="' + cw + '" height="' + ch + '" rx="14" fill="var(--cardbg)" stroke="var(--card)" stroke-width="4"/>';
+    s += T(cx + cw / 2, cy + ch / 2 + 2, "卡片", { fill: "var(--card)", size: 30, bold: true });
+    s += T(cx + cw / 2, cy + ch / 2 + 34, "手机 App 画（示意）", { fill: "var(--card)", size: 20 });
+  }
+  const lx = sx + sw / 2, ly = showCard ? 330 : 250;
+  s += T(lx, ly, "安全区", { fill: "var(--safe)", size: 38, bold: true });
+  s += T(lx, ly + 38, base[0] + "–" + (base[0] + base[2]) + (pan ? "（仪表上 " + sx + "–" + (sx + sw) + "）" : "") + " × 72–450", { fill: "var(--safe)", size: 24 });
+  const tick = (x, label, row) => '<line x1="' + x + '" y1="' + H + '" x2="' + x + '" y2="' + (H + 10) + '" stroke="var(--safe)" stroke-width="3"/>' + T(x, H + (row ? 66 : 36), label, { fill: "var(--safe)", size: 22 });
+  s += tick(sx, String(sx)) + tick(sx + sw, String(sx + sw));
+  s += T(-12, 80, "72", { anchor: "end", size: 22, fill: "var(--mute)" }) + T(-12, 456, "450", { anchor: "end", size: 22, fill: "var(--mute)" }) + T(W + 10, V + 8, "455", { anchor: "start", size: 22, fill: "var(--mute)" });
+  s += "</svg>";
+  $("clusterSvg").innerHTML = s;
+  let cap = full ? (cardOn ? "大地图 + 卡片开：安全区 300–1140，向手机请求卡片（" + { left: "靠左", right: "靠右", top: "靠上" }[R.card.position] + "）。" : "大地图 + 卡片关：安全区 370–1070，只请求纯地图。")
+                 : "小地图：安全区 490–950，永远只请求纯地图，不出卡片。";
+  if (!full && sport) cap += " 运动小布局整幅地图左移 476，安全区在仪表上落在 14–474。";
+  cap += " 经典和运动的大地图用同一组安全区；卡片只在 FULL + B9/Q7 布局时出现。";
+  $("clusterCap").textContent = cap;
+}
+/* ---- resolution / canvas */
+function drawCanvas(R) {
+  const S = R.screen, c = canvasFor(S.resolution[0]), k = c.w / 1440;
+  $("resK").textContent = "×" + (S.resolution[0] / 1440).toFixed(3).replace(/\.?0+$/, "");
+  /* Both boxes are drawn the same size: the phone's canvas is shown at cluster
+   * scale, so a higher resolution shows up as a finer pixel grid while the safe
+   * area stays exactly where it is. */
+  let s = svgOpen("0 0 3040 700");
+  s += '<defs><marker id="ar" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="var(--accent)"/></marker></defs>';
+  const box = (x0, h, label, sub, grid) => {
+    let g = '<rect x="' + x0 + '" y="50" width="1440" height="' + h + '" fill="var(--map)" stroke="var(--dash)" stroke-width="3"/>';
+    for (let x = grid; x < 1440; x += grid) g += '<line x1="' + (x0 + x).toFixed(1) + '" y1="50" x2="' + (x0 + x).toFixed(1) + '" y2="' + (50 + h) + '" stroke="var(--map2)" stroke-width="1.5"/>';
+    for (let y = grid; y < h; y += grid) g += '<line x1="' + x0 + '" y1="' + (50 + y).toFixed(1) + '" x2="' + (x0 + 1440) + '" y2="' + (50 + y).toFixed(1) + '" stroke="var(--map2)" stroke-width="1.5"/>';
+    return g + T(x0 + 720, 44, label, { size: 56, bold: true }) + T(x0 + 720, 50 + h + 70, sub, { size: 44, fill: "var(--mute)" });
+  };
+  const which = R.card.enable === "on" ? RECTS.fullCard : RECTS.fullNoCard;
+  const pr = scaleRect(which, c.w, c.h);
+  s += box(0, 542, "手机按 " + c.w + "×" + c.h + " 渲染", "每格 = 手机的 24 个像素：分辨率越高格子越细", 24 / k);
+  /* the phone's safe area, mapped back to the same box */
+  s += '<rect x="' + (pr[0] / k).toFixed(1) + '" y="' + (50 + pr[1] / k).toFixed(1) + '" width="' + (pr[2] / k).toFixed(1) + '" height="' + (pr[3] / k).toFixed(1) + '" fill="var(--safebg)" stroke="var(--safe)" stroke-width="5"/>';
+  s += T(720, 50 + 285, "安全区 " + pr[0] + "–" + (pr[0] + pr[2]), { size: 52, fill: "var(--safe)", bold: true });
+  s += '<path d="M1460 310 h 100" stroke="var(--accent)" stroke-width="8" marker-end="url(#ar)"/>';
+  s += T(1510, 280, "缩放", { size: 40, fill: "var(--accent)" });
+  s += box(1600, 455, "仪表显示 1440×455", "物理分辨率不变，安全区位置不变", 24);
+  s += '<rect x="' + (1600 + which[0]) + '" y="' + (50 + which[1]) + '" width="' + which[2] + '" height="' + which[3] + '" fill="var(--safebg)" stroke="var(--safe)" stroke-width="5"/>';
+  s += T(1600 + 720, 50 + 285, "安全区 " + which[0] + "–" + (which[0] + which[2]), { size: 52, fill: "var(--safe)", bold: true });
+  s += "</svg>";
+  $("canvasSvg").innerHTML = s;
+  const rows = [
+    ["倍数 k", (S.resolution[0] / 1440).toFixed(4) + "（= 宽 ÷ 1440）"],
+    ["向手机申请", c.w + "×" + c.h + (c.rc === "capped_frame_slot" ? "（超过单帧共享内存，已自动降档）" : c.rc === "too_small_display_size" ? "（太小放不下安全区，退回 1440×542）" : c.rc === "display_size" ? "（和仪表一致，和以前完全一样）" : "")],
+    ["一帧大小", ((c.w * c.h + c.w * Math.ceil(c.h / 2)) / 1048576).toFixed(2) + " MB / 上限 2.00 MB"],
+  ];
+  for (const [name, r] of [["大地图 卡片开", RECTS.fullCard], ["大地图 卡片关", RECTS.fullNoCard], ["小地图", RECTS.small]]) {
+    const q = scaleRect(r, c.w, c.h);
+    rows.push([name + " 安全区", "x " + q[0] + "–" + (q[0] + q[2]) + "，y " + q[1] + "–" + (q[1] + q[3]) + "（仪表上 " + r[0] + "–" + (r[0] + r[2]) + "）"]);
+  }
+  $("canvasTable").innerHTML = rows.map(([a, b]) => "<tr><th>" + a + '</th><td class="mono">' + b + "</td></tr>").join("");
+}
+/* ---- physical size */
+function drawPhys(R) {
+  const S = R.screen, c = canvasFor(S.resolution[0]);
+  const ph = S.physical, pxmmX = c.w / ph[0], pxmmY = c.h / ph[1];
+  const clusterX = 1440 / ph[0];
+  const sign = 10 * clusterX;   /* a 10 mm item in cluster pixels as the phone sizes it */
+  let s = svgOpen("0 0 1440 200");
+  s += '<rect x="0" y="0" width="1440" height="200" rx="10" fill="var(--map)"/>';
+  s += '<circle cx="' + (40 + sign / 2) + '" cy="100" r="' + (sign / 2) + '" fill="#fff" stroke="#d11" stroke-width="' + Math.max(3, sign * 0.12) + '"/>';
+  s += T(40 + sign / 2, 100 + sign * 0.18, "60", { size: Math.max(12, sign * 0.45), fill: "#111", bold: true });
+  s += T(80 + sign, 92, "手机按“1 厘米”画的限速牌，在仪表上约 " + sign.toFixed(0) + " 像素宽", { anchor: "start", size: 30 });
+  s += T(80 + sign, 136, "物理尺寸填大 → 手机以为屏幕更大 → 图标、文字画得更小", { anchor: "start", size: 26, fill: "var(--mute)" });
+  s += "</svg>";
+  $("physSvg").innerHTML = s;
+  $("physCap").textContent = "手机看到的像素密度：横向 " + pxmmX.toFixed(2) + " 像素/毫米，纵向 " + pxmmY.toFixed(2) + " 像素/毫米" + (Math.abs(pxmmX - pxmmY) / pxmmX > 0.02 ? "（横竖不一致）" : "（横竖一致）") + "。默认 292x110 和仪表 1440x542 同比例，每毫米约 4.93 像素。";
+}
+/* ---- fps animation */
+let fpsLast = 0, fpsX = 0;
+function fpsTick(ts) {
+  const cv = $("fpsCanvas"); if (!cv) return;
+  const fps = lastR ? lastR.screen.fps : 30, period = fps >= 60 ? 0 : 1000 / fps;
+  if (!fpsLast || ts - fpsLast >= period) {
+    fpsLast = ts;
+    fpsX = ((ts / 1000) * 240) % 480;
+    const g = cv.getContext("2d"), cs = getComputedStyle(document.documentElement);
+    g.clearRect(0, 0, 480, 68);
+    g.fillStyle = cs.getPropertyValue("--accent").trim() || "#2563eb";
+    g.beginPath(); g.arc(fpsX, 34, 14, 0, Math.PI * 2); g.fill();
+  }
+  requestAnimationFrame(fpsTick);
+}
+/* ---- rgi */
+function drawRgi(R) {
+  const G = R.rgi, op = +G.opacity, sportSmall = pv.layout === "sport" && pv.view === "SMALL";
+  let s = svgOpen("0 0 900 330");
+  s += '<defs><linearGradient id="mapg" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#7fb3d5"/><stop offset=".5" stop-color="#e7d9a8"/><stop offset="1" stop-color="#9ccf9a"/></linearGradient></defs>';
+  s += '<rect x="0" y="0" width="900" height="330" rx="12" fill="url(#mapg)"/>';
+  s += '<g stroke="#ffffff" stroke-width="18" fill="none" opacity=".85"><path d="M-10 250 C 200 200, 500 300, 910 120"/><path d="M420 -10 L 520 340"/></g>';
+  s += T(450, 30, "箭头窗口后面的画面（示意）", { size: 20, fill: "#24303c" });
+  let note = "";
+  if (G.mode === "off") {
+    s += '<rect x="230" y="110" width="440" height="110" rx="14" fill="rgba(0,0,0,.55)"/>';
+    s += T(450, 160, "不显示 RGI 箭头", { size: 30, fill: "#fff", bold: true }) + T(450, 198, "底部信息栏仍显示路名和到达时间", { size: 20, fill: "#e5e7eb" });
+    note = "RGI 关闭：mode=off。";
+  } else if (G.mode === "pack_kdk" || G.mode === "pack_glass") {
+    s += '<rect x="230" y="80" width="440" height="170" rx="16" fill="rgba(255,255,255,.55)" stroke="#2563eb" stroke-width="4" stroke-dasharray="10 8"/>';
+    s += T(450, 150, "外观由自定义 RGI 包决定", { size: 28, fill: "#1e3a8a", bold: true }) + T(450, 190, G.mode === "pack_glass" ? "格式 2：磨砂卡片画在地图区域，原车黑框关闭" : "格式 1：画在原车黑框里", { size: 20, fill: "#1e3a8a" });
+    note = "检测到自定义包：[rgi] 的 enable / opacity / black_frame 全部不起作用。";
+  } else {
+    const frame = G.kdk === "show";
+    const bx = 300, by = 70, bw = 300, bh = 190;
+    /* The VC's KDK frame is chrome with a transparent hole where our arrow window sits
+       (car-measured 2026-10-31), so the black base opacity shows inside it too. */
+    if (frame) {
+      s += '<defs><mask id="kdkhole"><rect x="0" y="0" width="900" height="330" fill="#fff"/><rect x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" rx="10" fill="#000"/></mask></defs>';
+      s += '<rect x="' + (bx - 22) + '" y="' + (by - 22) + '" width="' + (bw + 44) + '" height="' + (bh + 78) + '" rx="18" fill="#0b0b0b" stroke="#3a3a3a" stroke-width="3" mask="url(#kdkhole)"/>';
+      s += T(450, by + bh + 42, "300 米", { size: 30, fill: "#f3f4f6", bold: true });
+    }
+    const baseOp = sportSmall ? 0 : op;
+    s += '<rect x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" rx="10" fill="rgba(0,0,0,' + baseOp + ')"/>';
+    s += '<path d="M450 ' + (by + 165) + ' L450 ' + (by + 85) + ' Q450 ' + (by + 55) + ' 480 ' + (by + 55) + ' L520 ' + (by + 55) + '" stroke="#ffffff" stroke-width="26" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
+    s += '<path d="M512 ' + (by + 25) + ' L560 ' + (by + 55) + ' L512 ' + (by + 85) + ' Z" fill="#ffffff"/>';
+    note = (frame ? "原车黑框显示（框中间是空的，黑底调透明后能透出后面的画面；剩余距离显示在框的下边）。" : "原车黑框隐藏，只剩我们的箭头。") + " 黑底不透明度 " + (sportSmall ? "不适用" : G.opacity) + "。";
+    if (sportSmall) note += " 运动小布局固定用原车样式（箭头直接落在仪表背景上，没有黑底），opacity 对它无效。";
+  }
+  s += "</svg>";
+  $("rgiSvg").innerHTML = s;
+  $("rgiCap").textContent = note + (pv.layout === "sport" && pv.view === "SMALL" ? "" : " 想看运动小布局的效果，把上面的预览切到“运动 + 小地图”。");
+}
+function drawSiri(R) {
+  const on = R.siri.short_press === "on";
+  let s = svgOpen("0 0 900 160");
+  s += '<rect x="0" y="0" width="900" height="160" rx="12" fill="var(--panel2)"/>';
+  s += '<circle cx="90" cy="80" r="52" fill="var(--map)" stroke="var(--dash)" stroke-width="3"/>';
+  s += '<path d="M78 58 a12 12 0 0 1 24 0 v22 a12 12 0 0 1 -24 0 z M70 82 a20 20 0 0 0 40 0 M90 102 v12" stroke="var(--fg)" stroke-width="5" fill="none"/>';
+  s += T(160, 70, "短按语音键 →", { anchor: "start", size: 26 });
+  s += T(330, 70, on ? "打开 Siri（再短按一次关闭）" : "原车语音控制（和不装一样）", { anchor: "start", size: 28, bold: true, fill: on ? "var(--accent)" : "var(--mute)" });
+  s += T(160, 116, "长按：始终是原车行为；没连 CarPlay：始终是原车行为", { anchor: "start", size: 22, fill: "var(--mute)" });
+  s += "</svg>";
+  $("siriSvg").innerHTML = s;
+  $("siriCap").textContent = "";
+}
+/* ---- the four CONFIG_* log lines exactly as the boot modules print them */
+function logLines(R, packName) {
+  const C = R.card, S = R.screen, G = R.rgi, Si = R.siri;
+  return {
+    screen: "CONFIG_SCREEN result=ok resolution=" + S.resolution.join("x") + " fps=" + S.fps + " physical_size=" + S.physical.join("x") + " alias=" + S.alias.join(",") + " bad=" + S.bad.join(","),
+    card: "CONFIG_CARD result=ok enable=" + C.enable + " position=" + C.position + " alias=" + C.alias.join(",") + " bad=" + C.bad.join(","),
+    rgi: "CONFIG_RGI result=ok mode=" + G.mode + " reason=" + G.why + " pack=" + (G.mode.startsWith("pack_") ? (packName || "") : "") + " kdk_window=" + G.kdk + " opacity=" + G.opacity + " bad=" + G.bad.join(","),
+    siri: "CONFIG_SIRI result=ok short_press=" + Si.short_press + " bad=" + Si.bad,
+  };
+}
+/* ---- state files */
+function drawState(R) {
+  const src = "sd";   /* synced from the SD card at boot */
+  const C = R.card, S = R.screen, G = R.rgi, Si = R.siri;
+  const blk = (name, lines, log) => "<div><div class='cap' style='margin:0 0 4px'>state/" + name + "</div><pre>" + lines.map(esc).join("\n") + "\n<span class='h'>" + esc(log) + "</span></pre></div>";
+  const packName = pack.detected && pack.detected.chosen ? pack.detected.chosen.name : "<包名>";
+  const L = logLines(R, packName);
+  let h = "";
+  h += blk("screen.conf", ["module=screen", "version=1", "source=" + src, "resolution=" + S.resolution.join("x"), "fps=" + S.fps, "physical_size=" + S.physical.join("x"), "result=ok", "eof=1"], L.screen);
+  h += blk("card.conf", ["module=card", "version=1", "source=" + src, "enable=" + C.enable, "position=" + C.position, "result=ok", "eof=1"], L.card);
+  const rl = ["module=rgi", "version=1", "source=" + src, "mode=" + G.mode];
+  if (G.mode.startsWith("pack_")) rl.push("pack=/mnt/app/root/carplay-altscreen/RGI/" + packName);
+  rl.push("kdk_window=" + G.kdk);
+  if (G.mode === "builtin" || G.mode === "builtin_noframe") rl.push("opacity=" + G.opacity);
+  rl.push("result=ok", "eof=1");
+  h += blk("rgi.conf", rl, L.rgi);
+  h += blk("siri.conf", ["module=siri", "version=1", "source=" + src, "short_press=" + Si.short_press, "result=ok", "eof=1"], L.siri);
+  $("stateBox").innerHTML = h;
+}
+/* ---- diff */
+function outputText() { return joinLines(applyEdits(original.lines)); }
+function drawDiff() {
+  if (!original) return;
+  const a = original.lines, b = applyEdits(a);
+  const out = [];
+  b.forEach((l, j) => {
+    if (l.oi < 0) out.push("<span class='add'>+ 新增第 " + (j + 1) + " 行：" + esc(l.text) + "</span>");
+    else if (l.text !== a[l.oi].text) {
+      out.push("<span class='del'>- 第 " + (l.oi + 1) + " 行：" + esc(a[l.oi].text) + "</span>");
+      out.push("<span class='add'>+ 第 " + (j + 1) + " 行：" + esc(l.text) + "</span>");
+    }
+  });
+  const has = out.length > 0 || original.bom || original.utf16 || original.gbk;
+  if (original.bom) out.push("<span class='add'>+ 去掉文件开头的 BOM</span>");
+  if (original.utf16 || original.gbk) out.push("<span class='add'>+ 编码改成 UTF-8</span>");
+  $("diff").innerHTML = out.length ? out.join("\n") : "（还没有修改）";
+  const on = linked();
+  $("btnSave").textContent = on ? "立即保存" : "下载 config.ini";
+  $("btnSave").disabled = on ? (gone || sameBytes(pendingWrite().bytes, diskBytes)) : !has;
+  $("btnDownload").disabled = !original;
+  $("btnRevert").disabled = on ? (gone || !openedBytes || (sameBytes(diskBytes, openedBytes) && !dirtyKeys().length)) : !out.length;
+}
+
+/* ------------------------------------------------------------------ editing: every change is saved automatically */
+const TYPE_DELAY = 700, SLIDE_DELAY = 400;
+function setEdit(sec, key, val, delay) {
+  /* Chrome / Edge: the write permission is asked inside this click / key press (needs a user gesture) */
+  if (channel === "fsa" && !canWrite) ensureWrite().then((ok) => { if (ok) scheduleSave(0); });
+  edits[sec + "." + key] = val; render();
+  scheduleSave(delay == null ? 150 : delay);
+}
+$("cardEnable").onchange = (e) => setEdit("card", "enable", e.target.checked ? "true" : "false");
+$("cardPos").onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) setEdit("card", "position", v); };
+$("pvView").onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { pv.view = v; setSeg("pvView", v); render(); } };
+$("pvLayout").onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { pv.layout = v; setSeg("pvLayout", v); render(); } };
+$("res").oninput = (e) => setEdit("screen", "resolution", e.target.value.trim(), TYPE_DELAY);
+$("phys").oninput = (e) => setEdit("screen", "physical_size", e.target.value.trim(), TYPE_DELAY);
+$("fps").oninput = (e) => setEdit("screen", "fps", e.target.value.trim(), TYPE_DELAY);
+$("fpsRange").oninput = (e) => { $("fps").value = e.target.value; setEdit("screen", "fps", e.target.value, SLIDE_DELAY); };
+$("rgiEnable").onchange = (e) => setEdit("rgi", "enable", e.target.checked ? "true" : "false");
+$("rgiFrame").onchange = (e) => setEdit("rgi", "black_frame", e.target.checked ? "1" : "0");
+$("op").oninput = (e) => setEdit("rgi", "opacity", e.target.value.trim(), TYPE_DELAY);
+$("opRange").oninput = (e) => { const v = (+e.target.value).toFixed(2).replace(/0$/, ""); $("op").value = v; setEdit("rgi", "opacity", v, SLIDE_DELAY); };
+/* leaving a text box / releasing a slider saves at once */
+for (const id of ["res", "phys", "fps", "op", "fpsRange", "opRange"]) $(id).addEventListener("change", () => { if (saveTimer) scheduleSave(0); });
+$("packOn").onchange = (e) => { pack.on = e.target.checked; render(); };
+$("packFmt").onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { pack.fmt = +v; render(); } };
+$("siri").onchange = (e) => setEdit("siri", "short_press", e.target.checked ? "true" : "false");
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("button.suggest");
+  if (!b) return;
+  if (b.dataset.fix === "res") { $("res").value = b.dataset.v; setEdit("screen", "resolution", b.dataset.v); }
+  if (b.dataset.fix === "phys") { $("phys").value = b.dataset.v; setEdit("screen", "physical_size", b.dataset.v); }
+});
+function download() {
+  const blob = new Blob([new TextEncoder().encode(outputText())], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "config.ini"; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  $("saveState").textContent = "已下载 config.ini，记得放回 SD 卡根目录。";
+}
+$("btnDownload").onclick = download;
+$("btnSave").onclick = async () => {
+  if (!linked()) { download(); return; }
+  const w = ensureWrite();
+  if (await w) saveNow(); else status(gone ? "gone" : "denied");
+};
+$("btnRevert").onclick = async () => {
+  const w = ensureWrite();
+  if (!linked() || !openedBytes) { edits = {}; render(); scheduleSave(0); return; }
+  if (await w) revertToOpened();
+};
+
+/* ------------------------------------------------------------------ load wiring */
+$("btnPick").onclick = () => pickFile();
+$("btnPickTop").onclick = () => pickFile();
+$("btnResume").onclick = () => resumeClick();
+$("btnDefault").onclick = () => { unlink(); loadDefault(); hideOverlay(); showLoadbar("skip"); status("readonly"); };
+$("fileInput").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  unlink(); loadBuffer(await f.arrayBuffer(), f.name, "file"); hideOverlay(); showLoadbar(window.showOpenFilePicker ? "skip" : "nofsa"); status("manual");
+  e.target.value = "";
+};
+$("ov").onclick = (e) => {
+  const b = e.target.closest && e.target.closest("button");
+  const id = b ? b.id : "ovGo";
+  if (id === "ovSkip") { hideOverlay(); showLoadbar("skip"); return; }
+  if (id === "ovDir") { pickDir(); return; }
+  if (id === "ovOther") { pickFile(); return; }
+  if (ovMode === "resume") resumeClick(); else pickFile();
+};
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("ov").classList.contains("hidden")) { hideOverlay(); showLoadbar("skip"); } });
+const drop = $("drop");
+["dragenter", "dragover"].forEach((t) => document.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) drop.classList.remove("over"); });
+document.addEventListener("drop", async (e) => {
+  e.preventDefault(); drop.classList.remove("over");
+  /* everything from the DataTransfer has to be taken before the first await */
+  const it = e.dataTransfer.items && e.dataTransfer.items[0];
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  let hp = null;
+  try { if (it && it.getAsFileSystemHandle) hp = it.getAsFileSystemHandle(); } catch (err) {}
+  if (hp) {
+    try {
+      const h = await hp;
+      if (h && h.kind === "file") { await linkHandle(h, null, "handle"); await idbPut("file", h); await idbPut("dir", null); return; }
+      if (h && h.kind === "directory") {
+        let fh = null;
+        try { fh = await h.getFileHandle("config.ini"); } catch (err) {}
+        if (fh) { await linkHandle(fh, h, "dir"); await idbPut("dir", h); await idbPut("file", fh); return; }
+        flash("拖进来的文件夹里没有 config.ini");
+        return;
+      }
+    } catch (err) {}
+  }
+  if (!f) return;
+  unlink(); loadBuffer(await f.arrayBuffer(), f.name, "drop"); hideOverlay(); showLoadbar(window.showOpenFilePicker ? "skip" : "nofsa"); status("manual");
+});
+$("btnTheme").onclick = () => {
+  const cur = document.documentElement.getAttribute("data-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const nx = cur === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", nx);
+  try { localStorage.setItem("altscreen-editor-theme", nx); } catch (e) {}
+  render();
+};
+try { const t = localStorage.getItem("altscreen-editor-theme"); if (t) document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+setSeg("pvView", pv.view); setSeg("pvLayout", pv.layout);
+requestAnimationFrame(fpsTick);
+window.addEventListener("error", (e) => {
+  const d = document.createElement("div");
+  d.className = "msg bad";
+  d.textContent = "页面脚本出错（请把这行发给维护者）：" + (e.message || e.error || "unknown");
+  $("issues").prepend(d);
+});
+/* Closing the tab: flush a pending save (config-editor.cmd only) and let the helper window exit. */
+window.addEventListener("pagehide", () => {
+  if (channel !== "server" || gone) return;
+  const hdr = { "X-AltScreen-Token": TOKEN };
+  if (saveTimer && original) {
+    clearTimeout(saveTimer); saveTimer = 0;
+    const p = pendingWrite();
+    if (!sameBytes(p.bytes, diskBytes)) {
+      try { fetch("__altscreen/config", { method: "PUT", keepalive: true, body: p.bytes, headers: Object.assign({ "X-AltScreen-Base": baseHeader(), "Content-Type": "application/octet-stream" }, hdr) }); } catch (e) {}
+    }
+  }
+  try { fetch("__altscreen/bye", { method: "POST", keepalive: true, headers: hdr }); } catch (e) {}
+});
+window.addEventListener("beforeunload", (e) => { if (channel === "fsa" && (saveTimer || saving)) { e.preventDefault(); e.returnValue = ""; } });
+/* ---- custom card look: RGI/<pack>/manifest.ini.  A pack describes itself, so none of this is in
+   config.ini and it needs no reseal; the boot framework mirrors the SD RGI folder into the car.
+   Read like rgi_pack.c: trimmed lines, ; or # first = comment, [section], key = value, the last
+   value wins, names ignore case.  Writes change only the value text of one key. */
+const CP_DEFAULT_PANEL = "#10363CD8";          /* rgi_pack.c when the pack names no [panel] color */
+const CP_W = 1440, CP_H = 540;
+const cp = { fh: null, name: "", others: [], text: null, opened: null, mtime: 0, rw: false, download: false,
+             place: "classic_big", look: "night", link: true, edits: {}, timer: 0, busy: false, state: ["", ""],
+             drag: null, stale: null };
+function cpRead(text) {
+  const m = {};
+  let sec = "";
+  for (let line of text.split("\n")) {
+    line = line.trim();
+    if (line === "" || line[0] === ";" || line[0] === "#") continue;
+    if (line[0] === "[") { const e = line.indexOf("]"); if (e > 0) sec = lowerA(line.slice(1, e)); continue; }
+    const eq = line.indexOf("=");
+    if (eq >= 0) m[sec + "." + lowerA(line.slice(0, eq)).trim()] = line.slice(eq + 1).trim();
+  }
+  return m;
+}
+/* Set one key.  The last occurrence (the one that wins) changes, comments and line ends stay;
+   a missing key goes after the section's last line, a missing section at the end of the file. */
+function cpSet(text, sec, key, value) {
+  const lines = text.match(/[^\n]*\n|[^\n]+$/g) || [];
+  const eol = text.indexOf("\r\n") >= 0 ? "\r\n" : "\n";
+  let cur = "", hit = -1, lastInSec = -1;
+  lines.forEach((raw, i) => {
+    const line = raw.trim();
+    if (line === "") return;
+    if (line[0] === "[" ) { const e = line.indexOf("]"); if (e > 0) { cur = lowerA(line.slice(1, e)); if (cur === sec) lastInSec = i; } return; }
+    if (cur !== sec) return;
+    lastInSec = i;
+    if (line[0] === ";" || line[0] === "#") return;
+    const eq = line.indexOf("=");
+    if (eq >= 0 && lowerA(line.slice(0, eq)).trim() === key) hit = i;
+  });
+  if (hit >= 0) {
+    const raw = lines[hit], eq = raw.indexOf("="), end = raw.match(/[ \t]*\r?\n?$/)[0];
+    const lead = raw.slice(eq + 1).match(/^[ \t]*/)[0];
+    lines[hit] = raw.slice(0, eq + 1) + (lead || " ") + value + end;
+    return lines.join("");
+  }
+  const add = key + " = " + value + eol;
+  if (lastInSec >= 0) {
+    if (!/\n$/.test(lines[lastInSec])) lines[lastInSec] += eol;
+    lines.splice(lastInSec + 1, 0, add);
+    return lines.join("");
+  }
+  const body = lines.join("");
+  return body + (body === "" || /\n$/.test(body) ? "" : eol) + "[" + sec + "]" + eol + add;
+}
+const cpColor = (v) => { const m = /^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$/.exec(v || ""); return m ? { rgb: m[1].toUpperCase(), a: m[2] ? parseInt(m[2], 16) : 255 } : null; };
+const cpWithAlpha = (rgb, a) => "#" + rgb + (a < 16 ? "0" : "") + a.toString(16).toUpperCase();
+const cpPercent = (a) => Math.round((255 - a) * 100 / 255);        /* transparency shown */
+const cpAlpha = (p) => Math.round((100 - p) * 255 / 100);
+function cpParsePlace(v) {
+  if (v === undefined) return { hidden: true, missing: true };
+  if (lowerA(v) === "hidden") return { hidden: true };
+  const m = /^\s*(-?\d+)\s*,\s*(-?\d+)(?:\s*,\s*([0-9.]+))?/.exec(v);
+  if (!m) return { hidden: true, bad: true };
+  const s = m[3] !== undefined ? parseFloat(m[3]) : 1;
+  return { x: +m[1], y: +m[2], scaleText: m[3], scale: s > 0.2 && s <= 2 ? s : 1 };
+}
+const cpPlaceText = (p) => p.x + ", " + p.y + (p.scaleText !== undefined ? ", " + p.scaleText : "");
+function cpCurrent() {
+  let t = cp.text;
+  if (t === null) return null;
+  for (const k of Object.keys(cp.edits)) { const [s, key] = k.split("."); t = cpSet(t, s, key, cp.edits[k]); }
+  return t;
+}
+function cpModel() {
+  const t = cpCurrent();
+  if (t === null) return null;
+  const m = cpRead(t), size = /^\s*(\d+)\s*,\s*(\d+)/.exec(m["layout.size"] || "");
+  const fmt = parseFloat(m["pack.format"]);
+  const day = cpColor(m["panel.color"]) || cpColor(CP_DEFAULT_PANEL), night = cpColor(m["panel.color_night"]);
+  const places = {};
+  for (const n of ["classic_big", "sport_big", "classic_small", "sport_small"]) places[n] = cpParsePlace(m["layout." + n]);
+  return { fmt, day, night, nightSet: !!night, nightEff: night || day, places, w: size ? +size[1] : 280, h: size ? +size[2] : 212,
+           inset: +m["layout.inset"] || 0, cardW: +m["layout.card_width"] || 264, radius: +m["panel.radius"] || 18 };
+}
+function cpSetState(kind, msg) { cp.state = [kind, msg]; const e = $("cpState"); e.className = "vmsg " + kind; e.textContent = msg; }
+function cpDraw(M) {
+  const P = M && M.places[cp.place];
+  const region = cp.place === "classic_small" ? [490, 72, 460, 378] : cp.place === "sport_small" ? [45, 72, 460, 378] : [0, 72, CP_W, 378];
+  const night = cp.look === "night", c = M ? (night ? M.nightEff : M.day) : null;
+  let s = svgOpen("0 0 " + CP_W + " " + CP_H);
+  s += '<rect width="' + CP_W + '" height="' + CP_H + '" rx="18" fill="#05070a"/>';
+  s += '<rect x="' + region[0] + '" y="' + region[1] + '" width="' + region[2] + '" height="' + region[3] + '" fill="' + (night ? "#1b2636" : "#dde3e8") + '"/>';
+  s += '<g fill="none" stroke="' + (night ? "#3b4c63" : "#ffffff") + '" stroke-width="16"><path d="M' + region[0] + ' 380 C 500 300, 800 420, ' + (region[0] + region[2]) + ' 180"/><path d="M' + (region[0] + region[2] * 0.42) + ' 72 L' + (region[0] + region[2] * 0.56) + ' 450"/></g>';
+  if (cp.place === "classic_big" || cp.place === "classic_small")
+    s += '<g fill="#0b0f14" stroke="#3a4048" stroke-width="3"><circle cx="220" cy="385" r="125"/><circle cx="1220" cy="385" r="125"/></g>';
+  if (M && M.fmt === 2 && P && !P.hidden) {
+    const k = P.scale, x = P.x + M.inset * k, y = P.y + M.inset * k, w = M.cardW * k, h = (M.h - 2 * M.inset) * k, ink = night ? "#ffffff" : "#0a0f1a";
+    const rgb = [0, 2, 4].map((i) => parseInt(c.rgb.slice(i, i + 2), 16)).join(",");
+    s += '<g id="cpCard" style="cursor:move">';
+    s += '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + M.radius * k + '" fill="rgba(' + rgb + "," + (c.a / 255).toFixed(3) + ')" stroke="' + ink + '" stroke-opacity=".35" stroke-width="2"/>';
+    s += '<circle cx="' + (x + 62 * k) + '" cy="' + (y + 62 * k) + '" r="' + 44 * k + '" fill="none" stroke="#4fa8ff" stroke-width="' + 5 * k + '"/>';
+    s += '<path d="M' + (x + 62 * k) + " " + (y + 86 * k) + " L" + (x + 62 * k) + " " + (y + 48 * k) + '" stroke="#4fa8ff" stroke-width="' + 9 * k + '" fill="none"/><path d="M' + (x + 48 * k) + " " + (y + 54 * k) + " L" + (x + 62 * k) + " " + (y + 34 * k) + " L" + (x + 76 * k) + " " + (y + 54 * k) + ' Z" fill="#4fa8ff"/>';
+    s += T(x + 122 * k, y + 56 * k, "350 米", { anchor: "start", size: 34 * k, fill: ink, bold: true });
+    s += T(x + 122 * k, y + 92 * k, "右转", { anchor: "start", size: 24 * k, fill: ink });
+    s += "</g>";
+  } else if (M && M.fmt === 2) {
+    s += T(CP_W / 2, 270, "这个布局不显示卡片", { size: 40, fill: night ? "#e5e7eb" : "#24303c" });
+  } else {
+    s += T(CP_W / 2, 270, M ? "这个包不是格式 2，没有这几项" : "还没选 RGI 包", { size: 40, fill: night ? "#e5e7eb" : "#24303c" });
+  }
+  s += "</svg>";
+  $("cpSvg").innerHTML = s;
+}
+function cpRender() {
+  const M = cpModel(), usable = !!M && M.fmt === 2, P = usable ? M.places[cp.place] : null;
+  $("cpTag").textContent = cp.name ? "RGI/" + cp.name + "/manifest.ini" : "RGI 包的 manifest.ini";
+  for (const id of ["cpDayR", "cpDay", "cpNightR", "cpNight", "cpShown", "cpLink"]) $(id).disabled = !usable;
+  for (const id of ["cpX", "cpY"]) $(id).disabled = !usable || !P || P.hidden;
+  $("cpRevert").disabled = !usable || cp.opened === null;
+  $("cpPick").textContent = cp.stale ? "继续读取上次的 RGI 包" : "选择 SD 卡上的 RGI 文件夹";
+  $("cpPickFile").classList.toggle("hidden", !window.showOpenFilePicker);
+  $("cpDownload").classList.toggle("hidden", !(cp.download && cp.text !== null));
+  setSeg("cpPlace", cp.place); setSeg("cpLook", cp.look);
+  if (usable) {
+    const pd = cpPercent(M.day.a), pn = cpPercent(M.nightEff.a), act = document.activeElement;
+    $("cpDayR").value = pd; if (act !== $("cpDay")) $("cpDay").value = pd;
+    $("cpNightR").value = pn; if (act !== $("cpNight")) $("cpNight").value = pn;
+    $("cpDayRaw").innerHTML = "写入的值 <code>" + cpWithAlpha(M.day.rgb, M.day.a) + "</code>";
+    $("cpNightRaw").innerHTML = M.nightSet ? "写入的值 <code>" + cpWithAlpha(M.night.rgb, M.night.a) + "</code>" : "这个包没写黑夜底色，黑夜和白天相同；拖动后单独生效。";
+    $("cpShown").checked = !P.hidden;
+    $("cpShownTxt").textContent = P.hidden ? "这个布局不显示卡片" : "这个布局显示卡片";
+    if (!P.hidden) { if (act !== $("cpX")) $("cpX").value = P.x; if (act !== $("cpY")) $("cpY").value = P.y; }
+    $("cpScale").textContent = !P.hidden && P.scale !== 1 ? "缩放 " + P.scale : "";
+    $("cpLink").checked = cp.link;
+    $("cpLinkRow").classList.toggle("hidden", !(cp.place === "classic_big" || cp.place === "sport_big"));
+    $("cpCap").textContent = "卡片高度按有车道时最高的样子画；仪表盘和可见范围是实测示意。运动小地图默认不显示卡片。";
+  } else {
+    $("cpCap").textContent = "";
+  }
+  cpDraw(M);
+}
+function cpSchedule(delay) {
+  clearTimeout(cp.timer);
+  cp.timer = setTimeout(() => { cp.timer = 0; cpSave().catch(() => {}); }, delay);
+}
+function cpEdit(k, v, delay) {
+  cp.edits[k] = v;
+  if (cp.fh) { cpSetState("", "马上自动保存…"); cpSchedule(delay); }
+  else if (cp.download) cpSetState("warn", "这个浏览器不能直接写回文件：改完点“下载 manifest.ini”，再放回 SD 卡的包文件夹里");
+  cpRender();
+}
+/* Read the file again and apply only the unsaved keys, so an outside edit of other keys survives. */
+async function cpSave() {
+  if (!cp.fh || cp.busy || !Object.keys(cp.edits).length) return;
+  cp.busy = true;
+  const pending = Object.assign({}, cp.edits);
+  try {
+    if ((await cp.fh.queryPermission({ mode: "readwrite" })) !== "granted") {
+      cpSetState("warn", "请在浏览器弹出的提示里点“允许”，之后改动自动保存");
+      if ((await cp.fh.requestPermission({ mode: "readwrite" })) !== "granted") { cpSetState("bad", "浏览器没有允许写入，改动还没保存：再改一次试试"); return; }
+    }
+    const cur = await (await cp.fh.getFile()).text();
+    let next = cur;
+    for (const k of Object.keys(pending)) { const [s, key] = k.split("."); next = cpSet(next, s, key, pending[k]); }
+    if (next !== cur) { const w = await cp.fh.createWritable(); await w.write(next); await w.close(); }
+    cp.text = next;
+    cp.mtime = (await cp.fh.getFile()).lastModified;
+    for (const k of Object.keys(pending)) if (cp.edits[k] === pending[k]) delete cp.edits[k];
+    cpSetState("ok", "✓ 已保存到 RGI/" + cp.name + "/manifest.ini，重启车机后生效");
+  } catch (e) {
+    cpSetState("bad", "没保存成功（" + (e && e.name) + "）：SD 卡还插着吗？");
+  } finally {
+    cp.busy = false;
+    if (Object.keys(cp.edits).length && !cp.timer) cpSchedule(300);
+  }
+  cpRender();
+}
+async function cpAdopt(fh, name, others) {
+  const f = await fh.getFile(), text = await f.text();
+  clearTimeout(cp.timer); cp.timer = 0;
+  cp.fh = fh; cp.name = name; cp.others = others || []; cp.text = text; cp.opened = text; cp.mtime = f.lastModified;
+  cp.edits = {}; cp.stale = null; cp.download = false;
+  const M = cpModel();
+  cp.link = cpPlaceText(M.places.classic_big) === cpPlaceText(M.places.sport_big) && !M.places.classic_big.hidden;
+  if (M.fmt !== 2) cpSetState("warn", "“" + name + "”是格式 " + (M.fmt || "?") + " 的包，外观由它的图片决定，这里改不了");
+  else cpSetState("ok", "已连接 RGI/" + name + "/manifest.ini，改了自动保存" + (cp.others.length ? "。RGI 文件夹里还有 " + cp.others.join("、") + "，但只有按文件夹名排第一的这个生效" : ""));
+  if (!pack.detected && (M.fmt === 1 || M.fmt === 2)) { pack.on = true; pack.fmt = M.fmt; try { render(); } catch (e) {} }
+  cpRender();
+}
+/* dh: the pack folder itself, the RGI folder, or the SD root.  Same pack rule as the renderer. */
+async function cpLinkDir(dh, quiet) {
+  let own = null;
+  try { own = await dh.getFileHandle("manifest.ini"); } catch (e) {}
+  if (own) { await cpAdopt(own, dh.name, []); await idbPut("cpDir", dh); return true; }
+  let rgi = dh;
+  try { rgi = await dh.getDirectoryHandle("RGI"); } catch (e) {}
+  const dirs = [], handles = {};
+  for await (const [n, h] of rgi.entries()) {
+    if (h.kind !== "directory") continue;
+    let man = null;
+    try { const fh = await h.getFileHandle("manifest.ini"); man = await (await fh.getFile()).text(); handles[n] = fh; } catch (e) {}
+    dirs.push({ name: n, manifest: man });
+  }
+  const info = rgiInfoFrom(false, true, dirs);
+  if (!info.chosen) {
+    if (!quiet) cpSetState("bad", "这个文件夹里没找到能用的 RGI 包：请选 SD 卡上的 RGI 文件夹，或者包文件夹");
+    return false;
+  }
+  await cpAdopt(handles[info.chosen.name], info.chosen.name, info.packs.filter((p) => p.st === "ok" && p.name !== info.chosen.name).map((p) => p.name));
+  await idbPut("cpDir", dh);
+  return true;
+}
+async function cpPick() {
+  if (cp.stale) {
+    const h = cp.stale;
+    try {
+      if ((await h.requestPermission({ mode: "readwrite" })) === "granted") {
+        if (h.kind === "directory") { if (await cpLinkDir(h, false)) return; }
+        else { await cpAdopt(h, cp.staleName || "manifest", []); return; }
+      }
+    } catch (e) {}
+    cp.stale = null; cpRender();
+  }
+  if (!window.showDirectoryPicker) { $("cpInput").click(); return; }
+  let dh;
+  try { dh = await window.showDirectoryPicker({ id: "altscreen-rgi", mode: "readwrite" }); }
+  catch (e) { if (!(e && e.name === "AbortError")) cpSetState("bad", "打不开这个文件夹（" + (e && e.name) + "），可以改选 manifest.ini 文件"); return; }
+  try { await cpLinkDir(dh, false); }
+  catch (e) { cpSetState("bad", "读不了这个文件夹（" + (e && e.name) + "）"); }
+}
+async function cpPickFile() {
+  let fh;
+  try { [fh] = await window.showOpenFilePicker({ id: "altscreen-rgi", types: [{ description: "manifest.ini", accept: { "text/plain": [".ini"] } }] }); }
+  catch (e) { return; }
+  try {
+    const name = cpRead(await (await fh.getFile()).text())["pack.id"] || fh.name;
+    await cpAdopt(fh, name, []);
+    await idbPut("cpFile", fh); await idbPut("cpFileName", name); await idbPut("cpDir", null);
+  } catch (e) { cpSetState("bad", "读不了这个文件（" + (e && e.name) + "）"); }
+}
+async function cpResume() {
+  const h = (await idbGet("cpDir")) || (await idbGet("cpFile"));
+  if (!h || !h.queryPermission || cp.fh) return;
+  cp.staleName = await idbGet("cpFileName");
+  let st = "prompt";
+  try { st = await h.queryPermission({ mode: "readwrite" }); } catch (e) {}
+  if (st === "granted") {
+    try {
+      if (h.kind === "directory") await cpLinkDir(h, true);
+      else await cpAdopt(h, cp.staleName || "manifest", []);
+      return;
+    } catch (e) {}
+  }
+  cp.stale = h;
+  cpRender();
+}
+async function cpPoll() {
+  if (!cp.fh || cp.busy || Object.keys(cp.edits).length) return;
+  try {
+    const f = await cp.fh.getFile();
+    if (f.lastModified === cp.mtime) return;
+    cp.text = await f.text(); cp.mtime = f.lastModified;
+    cpRender();
+  } catch (e) { cpSetState("bad", "manifest.ini 现在读不到了（SD 卡拔了？）"); }
+}
+function cpPercentEdit(id, key, base) {
+  const apply = (raw, delay) => {
+    const M = cpModel();
+    const p = parseInt(raw, 10);
+    if (!M || Number.isNaN(p) || p < 0 || p > 100) return false;
+    const c = base(M);
+    cpEdit(key, cpWithAlpha(c.rgb, cpAlpha(p)), delay);
+    return true;
+  };
+  $(id + "R").oninput = (e) => { $(id).value = e.target.value; apply(e.target.value, 400); };
+  $(id).oninput = (e) => { const ok = apply(e.target.value, 700); $(id).classList.toggle("badin", !ok); };
+}
+cpPercentEdit("cpDay", "panel.color", (M) => M.day);
+cpPercentEdit("cpNight", "panel.color_night", (M) => M.nightEff);
+function cpPlaceEdit(place, value, delay) {
+  cpEdit("layout." + place, value, delay);
+  if (cp.link && (place === "classic_big" || place === "sport_big")) cpEdit("layout." + (place === "classic_big" ? "sport_big" : "classic_big"), value, delay);
+}
+function cpLimits(M, P) { return { xMax: CP_W - Math.round(M.w * P.scale), yMax: CP_H - Math.round(M.h * P.scale) }; }
+function cpTyped() {
+  const M = cpModel(); if (!M) return;
+  const P = M.places[cp.place]; if (P.hidden) return;
+  const x = $("cpX").value.trim(), y = $("cpY").value.trim(), L = cpLimits(M, P);
+  const okX = /^\d+$/.test(x) && +x <= L.xMax, okY = /^\d+$/.test(y) && +y <= L.yMax;
+  $("cpX").classList.toggle("badin", !okX); $("cpY").classList.toggle("badin", !okY);
+  const v = $("cpV");
+  if (!okX || !okY) { v.className = "vmsg bad"; v.textContent = "这个位置会跑出仪表画面：X 要在 0–" + L.xMax + "，Y 要在 0–" + L.yMax + " 之间。没有保存。"; return; }
+  v.className = "vmsg"; v.textContent = "";
+  cpPlaceEdit(cp.place, cpPlaceText({ x: +x, y: +y, scaleText: P.scaleText }), 700);
+}
+$("cpX").oninput = cpTyped; $("cpY").oninput = cpTyped;
+$("cpShown").onchange = (e) => {
+  const M = cpModel(); if (!M) return;
+  if (!e.target.checked) { if (cp.place === "classic_big" || cp.place === "sport_big") cp.link = false; cpEdit("layout." + cp.place, "hidden", 150); return; }
+  /* back on: where the opened file had it, else the big-map place, else the pack's usual corner */
+  const old = cpParsePlace(cpRead(cp.opened)["layout." + cp.place]), big = M.places.classic_big;
+  const small = cp.place === "classic_small" || cp.place === "sport_small";
+  const to = !old.hidden ? cpPlaceText(old) : !big.hidden ? cpPlaceText({ x: big.x, y: big.y, scaleText: small ? "0.8" : undefined }) : "152, 75" + (small ? ", 0.8" : "");
+  cpEdit("layout." + cp.place, to, 150);
+};
+$("cpLink").onchange = (e) => {
+  cp.link = e.target.checked;
+  const M = cpModel();
+  if (cp.link && M && (cp.place === "classic_big" || cp.place === "sport_big")) cpPlaceEdit(cp.place, cpPlaceText(M.places[cp.place]), 150);
+  else cpRender();
+};
+$("cpPlace").onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { cp.place = v; $("cpV").textContent = ""; cpRender(); } };
+$("cpLook").onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { cp.look = v; cpRender(); } };
+$("cpPick").onclick = () => { cpPick().catch(() => {}); };
+$("cpPickFile").onclick = () => { cpPickFile().catch(() => {}); };
+$("cpInput").onchange = async (e) => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  const text = await f.text();
+  clearTimeout(cp.timer); cp.timer = 0;
+  cp.fh = null; cp.name = cpRead(text)["pack.id"] || "manifest"; cp.text = text; cp.opened = text; cp.edits = {}; cp.download = true;
+  const M = cpModel();
+  cp.link = cpPlaceText(M.places.classic_big) === cpPlaceText(M.places.sport_big) && !M.places.classic_big.hidden;
+  cpSetState("warn", "这个浏览器不能直接写回文件：改完点“下载 manifest.ini”，再放回 SD 卡的包文件夹里");
+  cpRender();
+};
+$("cpDownload").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([cpCurrent()], { type: "text/plain" }));
+  a.download = "manifest.ini"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+$("cpRevert").onclick = async () => {
+  if (cp.opened === null) return;
+  clearTimeout(cp.timer); cp.timer = 0; cp.edits = {};
+  if (cp.fh) {
+    try {
+      const w = await cp.fh.createWritable(); await w.write(cp.opened); await w.close();
+      cp.text = cp.opened; cp.mtime = (await cp.fh.getFile()).lastModified;
+      cpSetState("ok", "已恢复到打开时的内容");
+    } catch (err) { cpSetState("bad", "没恢复成功（" + (err && err.name) + "）"); }
+  } else { cp.text = cp.opened; }
+  cpRender();
+};
+/* Drag: the listeners stay on the container and window because each move redraws the svg. */
+function cpSvgPoint(e) {
+  const svg = $("cpSvg").querySelector("svg"), pt = svg.createSVGPoint();
+  pt.x = e.clientX; pt.y = e.clientY;
+  return pt.matrixTransform(svg.getScreenCTM().inverse());
+}
+$("cpSvg").addEventListener("pointerdown", (e) => {
+  if (!e.target.closest || !e.target.closest("#cpCard")) return;
+  const M = cpModel(), P = M.places[cp.place], q = cpSvgPoint(e);
+  cp.drag = { dx: q.x - P.x, dy: q.y - P.y };
+  e.preventDefault();
+});
+window.addEventListener("pointermove", (e) => {
+  if (!cp.drag) return;
+  const M = cpModel(), P = M.places[cp.place], L = cpLimits(M, P), q = cpSvgPoint(e);
+  const x = Math.max(0, Math.min(L.xMax, Math.round(q.x - cp.drag.dx))), y = Math.max(0, Math.min(L.yMax, Math.round(q.y - cp.drag.dy)));
+  if (x !== P.x || y !== P.y) cpPlaceEdit(cp.place, cpPlaceText({ x, y, scaleText: P.scaleText }), 400);
+});
+window.addEventListener("pointerup", () => { cp.drag = null; });
+setInterval(() => { cpPoll().catch(() => {}); }, 2000);
+cpRender();
+idb().then(() => cpResume()).catch(() => {});
+
+setInterval(() => { poll().catch(() => {}); }, 2000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll().catch(() => {}); });
+/* Some browsers never answer a blocked file:// request or IndexedDB call: never wait forever. */
+const withTimeout = (p, ms, v) => Promise.race([p.catch(() => v), new Promise((r) => setTimeout(() => r(v), ms))]);
+(async () => {
+  status("note", "正在读取同目录的 config.ini…");
+  if (TOKEN) {
+    if (await withTimeout(connectServer(), 4000, false)) return;
+    staleServer = true;
+  }
+  const hasFsa = !!window.showOpenFilePicker;
+  let resume = "none";
+  if (hasFsa) resume = await withTimeout(tryResume(), 2000, "none");
+  if (resume === "linked" || linked()) return;
+  const auto = await withTimeout(tryAutoLoad(), 1500, false);     /* read-only: plain http server, or Chrome with --allow-file-access-from-files */
+  if (linked()) return;                                            /* a late link already won */
+  if (!auto) loadDefault();
+  status(auto ? "manual" : "readonly");
+  if (!hasFsa) { showLoadbar("nofsa"); return; }
+  if (staleServer) showOverlay("stale");
+  else if (resume === "prompt") showOverlay("resume");
+  else if (resume === "missing") showOverlay("first", "上次的 config.ini 现在打不开（SD 卡没插、换了盘符，或者文件被移走了），请重新选一次。");
+  else showOverlay("first");
+})();
+</script>
+</body>
+</html>

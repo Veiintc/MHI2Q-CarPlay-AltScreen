@@ -32,6 +32,8 @@
  */
 package com.luka.carplay.cluster;
 
+import com.luka.carplay.core.ScreenModule;
+
 import com.luka.carplay.framework.Log;
 import de.audi.tghu.fwhmi.IDisplayManagerKombiControl;
 import de.esolutions.hmi.widgets.audi.base.Layout;
@@ -229,36 +231,45 @@ public final class ClusterLayerController {
             return haveVcVisibility ? vcVisible : lastStockVisible && lastStockOpacity > 0;
         }
     }
+    /** V4.1 reconstructed onVcVisibility behavior.
+     * Parameters: boolean. Returns: as declared; void methods update module state.
+     */
+public static void onVcVisibility(boolean var0) {
+      synchronized (LOCK) {
+         vcVisible = var0;
+         haveVcVisibility = true;
+      }
 
-    /** Receive accepted FctID44 state before the stock listener sends its Status response. */
-    public static void onVcVisibility(boolean visible) {
-        synchronized (LOCK) {
-            vcVisible = visible;
-            haveVcVisibility = true;
-        }
-        Log.i("ClusterLayers", "VC Fct44 KDK visible=" + visible);
-        reapply();
-        com.luka.carplay.core.ScreenModule.onVcKdkVisibility(visible);
-    }
+      Log.w("ClusterLayers", "VC Fct44 KDK visible=" + var0);
+      reapply();
+      ScreenModule.onVcKdkVisibility(var0);
+   }
 
-    /** Receive VC FctID54, emitted at the stage animation midpoint. */
-    public static void onVcPresentation(boolean largeMapView) {
-        boolean changed;
-        synchronized (LOCK) {
-            changed = !haveVcStage || vcPopup != largeMapView;
-            vcPopup = largeMapView;
-            haveVcStage = true;
-        }
-        Log.i("ClusterLayers", "VC Fct54 KDK stage=" + (largeMapView ? "popup" : "inTube"));
-        reapply();
-        if (changed) {
-            ViewportListener listener = viewportListener;
-            if (listener != null) {
-                try { listener.onManeuverViewportChanged(); }
-                catch (Throwable t) { Log.w("ClusterLayers", "viewport listener failed: " + t); }
+    /** V4.1 reconstructed onVcPresentation behavior.
+     * Parameters: boolean. Returns: as declared; void methods update module state.
+     */
+public static void onVcPresentation(boolean var0) {
+      boolean var1;
+      synchronized (LOCK) {
+         var1 = !haveVcStage || vcPopup != var0;
+         vcPopup = var0;
+         haveVcStage = true;
+      }
+
+      Log.w("ClusterLayers", "VC Fct54 KDK stage=" + (var0 ? "popup" : "inTube"));
+      reapply();
+      if (var1) {
+         ClusterLayerController.ViewportListener var6 = viewportListener;
+         if (var6 != null) {
+            try {
+               var6.onManeuverViewportChanged();
+            } catch (Throwable var4) {
+               Log.w("ClusterLayers", "viewport listener failed: " + var4);
             }
-        }
-    }
+         }
+      }
+   }
+
 
     /** Cache stock hints for normal-navigation restoration. CarPlay uses the same VC
      * visibility/presentation inputs, captured before stock availability can mask them. */
@@ -303,157 +314,203 @@ public final class ClusterLayerController {
         }
         applyNow(dm, terminal, geometry, stockVisible, stockOpacity);
     }
+    /** V4.1 reconstructed applyNow behavior.
+     * Parameters: IDisplayManagerKombiControl,int,Geometry,boolean,int. Returns: as declared; void methods update module state.
+     */
+private static void applyNow(IDisplayManagerKombiControl var0, int var1, Geometry var2, boolean var3, int var4) {
+      boolean var6 = ScreenModule.isConnected();
+      boolean var7 = ScreenModule.isNavActive();
+      boolean var8 = ClusterStateController.isSportLayout();
+      boolean var5;
+      boolean var9;
+      boolean var10;
+      int var11;
+      int var12;
+      int var13;
+      int[] var14;
+      int[] var15;
+      int[] var16;
+      synchronized (LOCK) {
+         var12 = glassW;
+         var13 = glassH;
+         var14 = glassFlags;
+         var15 = glassX;
+         var16 = glassY;
+         var5 = var6 && haveVcStage ? vcPopup : lastStockPopup;
+         var10 = var8 && !var5 && !packActiveLocked();
+         var9 = haveVcVisibility;
+         var11 = kdkIndependent ? 100 : (haveVcVisibility ? (vcVisible ? 100 : 0) : (var3 ? var4 : 0));
+      }
 
-    private static void applyNow(IDisplayManagerKombiControl dm, int terminal, Geometry geometry,
-                                 boolean stockVisible, int stockOpacity) {
-        boolean popup;
-        boolean carplayOwnsCluster = com.luka.carplay.core.ScreenModule.isConnected();
-        boolean navActive = com.luka.carplay.core.ScreenModule.isNavActive();
-        boolean vcReported;
-        int permittedOpacity;
-        synchronized (LOCK) {
-            popup = carplayOwnsCluster && haveVcStage ? vcPopup : lastStockPopup;
-            vcReported = haveVcVisibility;
-            permittedOpacity = haveVcVisibility ? (vcVisible ? 100 : 0)
-                : (stockVisible ? stockOpacity : 0);
-        }
-        long now = System.currentTimeMillis();
-        if (!carplayOwnsCluster || !navActive) {
-            guidanceSince = 0L;
-            q7FallbackLogged = false;
-        } else if (guidanceSince == 0L || now < guidanceSince) {
-            guidanceSince = now;
-        }
-        q7FallbackAt = 0L;
-        if (guidanceSince != 0L && !vcReported && geometry.layoutName.indexOf("Q7") >= 0) {
-            long due = guidanceSince + Q7_KDK_FALLBACK_MS;
-            if (now >= due) {
-                permittedOpacity = 100;
-                if (!q7FallbackLogged) {
-                    q7FallbackLogged = true;
-                    Log.w("ClusterLayers", "Q7 KDK fallback: no VC FctID44 " + Q7_KDK_FALLBACK_MS
-                        + " ms after CarPlay guidance began, showing the arrow");
-                }
+      long var30 = System.currentTimeMillis();
+      if (!var6 || !var7) {
+         guidanceSince = 0L;
+         q7FallbackLogged = false;
+      } else if (guidanceSince == 0L || var30 < guidanceSince) {
+         guidanceSince = var30;
+      }
+
+      q7FallbackAt = 0L;
+      if (guidanceSince != 0L && !var9 && var2.layoutName.indexOf("Q7") >= 0) {
+         long var19 = guidanceSince + 1500L;
+         if (var30 >= var19) {
+            var11 = 100;
+            if (!q7FallbackLogged) {
+               q7FallbackLogged = true;
+               Log.w("ClusterLayers", "Q7 KDK fallback: no VC FctID44 1500 ms after CarPlay guidance began, showing the arrow");
+            }
+         } else {
+            q7FallbackAt = var19;
+         }
+      }
+
+      int var31 = var6 && var7 ? var11 : 0;
+      var10 = var10 && var6 && var7;
+      logDecision(var2, var5, var31, var10);
+
+      try {
+         if (!var6) {
+            fading = false;
+            lastCrop = null;
+            maneuverOpacity = 0;
+            stockBacking = false;
+            var0.setOpacity(98, var1, 0);
+            if (var3) {
+               var0.setOpacity(var5 ? 102 : 101, var1, var4);
+               var0.setOpacity(var5 ? 101 : 102, var1, 0);
             } else {
-                q7FallbackAt = due;
+               var0.setOpacity(101, var1, 0);
+               var0.setOpacity(102, var1, 0);
             }
-        }
-        /* Do NOT apply the layout's small-stage offset (80/81) here.  Stock adds it to the map
-         * planes 33/58 only; the KDK panel and its backing have no view-size dependency at all
-         * (positionKDKBackgrounds / handleKdkDualTerminal read no view size).  Moving the panel
-         * by -476 in Sport singlescreen was measured on the car to break a view that stock keeps
-         * correct.  The offset is logged below for diagnosis, never applied. */
-        int carplayOpacity = carplayOwnsCluster && navActive ? permittedOpacity : 0;
-        logDecision(geometry, popup, carplayOpacity);
-        try {
-            /* 101/102 are shared with the stock KDK renderer.  Restore the last stock model
-             * when CarPlay releases terminal 1; otherwise a disconnect can leave
-             * Audi navigation's backing permanently transparent until an unrelated KDK delta. */
-            if (!carplayOwnsCluster) {
-                fading = false;
-                lastCrop = null;
-                maneuverOpacity = 0;
-                dm.setOpacity(MANEUVER, terminal, 0);
-                if (stockVisible) {
-                    dm.setOpacity(popup ? BACKING_POPUP : BACKING_SPORT,
-                                  terminal, stockOpacity);
-                    dm.setOpacity(popup ? BACKING_SPORT : BACKING_POPUP,
-                                  terminal, 0);
-                } else {
-                    dm.setOpacity(BACKING_SPORT, terminal, 0);
-                    dm.setOpacity(BACKING_POPUP, terminal, 0);
-                }
-                errorLogged = false;
-                return;
-            }
-            if (!navActive) {
-                fading = false;
-                lastCrop = null;
-                maneuverOpacity = 0;
-                dm.setOpacity(MANEUVER, terminal, 0);
-                dm.setOpacity(BACKING_SPORT, terminal, 0);
-                dm.setOpacity(BACKING_POPUP, terminal, 0);
-                return;
-            }
-            // One composition path for both stock stages; visibility is independent.
-            int cx = popup ? geometry.popupCropX : geometry.inTubeCropX;
-            int cy = popup ? geometry.popupCropY : geometry.inTubeCropY;
-            int cw = popup ? geometry.popupCropW : geometry.inTubeCropW;
-            int ch = popup ? geometry.popupCropH : geometry.inTubeCropH;
-            int dx = popup ? geometry.popupX : geometry.inTubeX;
-            int dy = popup ? geometry.popupY : geometry.inTubeY;
-            String crop = cx + "," + cy + " " + cw + "x" + ch + "@" + dx + "," + dy + "/" + terminal;
-            if (!crop.equals(lastCrop) && maneuverOpacity != 0) {
-                /* FctID54 lands mid-morph, normally after FctID44 hid the arrow.  If it is
-                 * still visible, cut it rather than slide it across the cluster. */
-                fading = false;
-                dm.setOpacity(MANEUVER, terminal, 0);
-                maneuverOpacity = 0;
-            }
-            dm.setCropping(MANEUVER, terminal, cx, cy, cw, ch, dx, dy, cw, ch);
-            lastCrop = crop;
-            fadeManeuverTo(dm, terminal, carplayOpacity, now);
-            dm.setOpacity(BACKING_SPORT, terminal, 0);
-            dm.setOpacity(BACKING_POPUP, terminal, 0);
+
             errorLogged = false;
-        } catch (Throwable t) {
-            /* Never throw into HMI/DM threads, but keep the first failure diagnosable. */
-            if (!errorLogged) {
-                errorLogged = true;
-                Log.w("ClusterLayers", "apply failed: " + t);
-            }
-        }
-        if (q7FallbackAt != 0L) wakeFader();
-    }
+            return;
+         }
 
-    /** Called under APPLY_LOCK.  Starts (or retargets) the ramp of 98 toward target. */
-    private static void fadeManeuverTo(IDisplayManagerKombiControl dm, int terminal, int target,
-                                       long now) {
-        if (fading && fadeTo == target && fadeDm == dm && fadeTerminal == terminal) return;
-        int from = maneuverOpacity;
-        if (fading) {
-            stepFade(now);      /* resume from the value on screen, not the old start */
-            from = maneuverOpacity;
-        }
-        fading = false;
-        if (from < 0) {
-            dm.setOpacity(MANEUVER, terminal, 0);
-            maneuverOpacity = from = 0;
-        }
-        if (from == target) return;
-        int span = target > from ? target - from : from - target;
-        fadeFrom = from;
-        fadeTo = target;
-        fadeStart = now;
-        fadeDuration = (target > from ? FADE_IN_MS : FADE_OUT_MS) * span / 100;
-        fadeDm = dm;
-        fadeTerminal = terminal;
-        fading = true;
-        wakeFader();
-    }
-
-    /** Called under APPLY_LOCK.  Writes the current ramp value; ends the ramp at its target. */
-    private static void stepFade(long now) {
-        if (!fading) return;
-        long elapsed = now - fadeStart;
-        int value;
-        if (elapsed < 0L || elapsed >= fadeDuration) {      /* a clock jump ends the ramp */
-            value = fadeTo;
+         if (!var7) {
             fading = false;
-        } else {
-            value = fadeFrom + (int) ((fadeTo - fadeFrom) * elapsed / fadeDuration);
-        }
-        try {
-            fadeDm.setOpacity(MANEUVER, fadeTerminal, value);
-            maneuverOpacity = value;
-        } catch (Throwable t) {
+            lastCrop = null;
+            maneuverOpacity = 0;
+            stockBacking = false;
+            var0.setOpacity(98, var1, 0);
+            var0.setOpacity(101, var1, 0);
+            var0.setOpacity(102, var1, 0);
+            return;
+         }
+
+         if (var14 != null) {
+            applyGlass(var0, var1, var8, var12, var13, var14, var15, var16, var30);
+            errorLogged = false;
+            if (q7FallbackAt != 0L) {
+               wakeFader();
+            }
+
+            return;
+         }
+
+         int var20 = var5 ? var2.popupCropX : var2.inTubeCropX;
+         int var21 = var5 ? var2.popupCropY : var2.inTubeCropY;
+         int var22 = var5 ? var2.popupCropW : var2.inTubeCropW;
+         int var23 = var5 ? var2.popupCropH : var2.inTubeCropH;
+         int var24 = var5 ? var2.popupX : var2.inTubeX;
+         int var25 = var5 ? var2.popupY : var2.inTubeY;
+         String var26 = var20 + "," + var21 + " " + var22 + "x" + var23 + "@" + var24 + "," + var25 + "/" + var1;
+         if (!var26.equals(lastCrop) && maneuverOpacity != 0) {
+            fading = false;
+            var0.setOpacity(98, var1, 0);
+            maneuverOpacity = 0;
+         }
+
+         var0.setCropping(98, var1, var20, var21, var22, var23, var24, var25, var22, var23);
+         lastCrop = var26;
+         if (var10) {
+            var0.setPosition(101, var1, var24, var25);
+         }
+
+         stockBacking = var10;
+         fadeManeuverTo(var0, var1, var31, var30);
+         var0.setOpacity(101, var1, var10 ? maneuverOpacity : 0);
+         var0.setOpacity(102, var1, 0);
+         errorLogged = false;
+      } catch (Throwable var27) {
+         if (!errorLogged) {
+            errorLogged = true;
+            Log.w("ClusterLayers", "apply failed: " + var27);
+         }
+      }
+
+      if (q7FallbackAt != 0L) {
+         wakeFader();
+      }
+   }
+
+    /** V4.1 reconstructed fadeManeuverTo behavior.
+     * Parameters: IDisplayManagerKombiControl,int,int,long. Returns: as declared; void methods update module state.
+     */
+private static void fadeManeuverTo(IDisplayManagerKombiControl var0, int var1, int var2, long var3) {
+      if (!fading || fadeTo != var2 || fadeDm != var0 || fadeTerminal != var1) {
+         int var5 = maneuverOpacity;
+         if (fading) {
+            stepFade(var3);
+            var5 = maneuverOpacity;
+         }
+
+         fading = false;
+         if (var5 < 0) {
+            var0.setOpacity(98, var1, 0);
+            if (stockBacking) {
+               var0.setOpacity(101, var1, 0);
+            }
+
+            var5 = 0;
+            maneuverOpacity = 0;
+         }
+
+         if (var5 != var2) {
+            int var6 = var2 > var5 ? var2 - var5 : var5 - var2;
+            fadeFrom = var5;
+            fadeTo = var2;
+            fadeStart = var3;
+            fadeDuration = (var2 > var5 ? 200 : 140) * var6 / 100;
+            fadeDm = var0;
+            fadeTerminal = var1;
+            fading = true;
+            wakeFader();
+         }
+      }
+   }
+
+    /** V4.1 reconstructed stepFade behavior.
+     * Parameters: long. Returns: as declared; void methods update module state.
+     */
+private static void stepFade(long var0) {
+      if (fading) {
+         long var2 = var0 - fadeStart;
+         int var4;
+         if (var2 >= 0L && var2 < fadeDuration) {
+            var4 = fadeFrom + (int)((fadeTo - fadeFrom) * var2 / fadeDuration);
+         } else {
+            var4 = fadeTo;
+            fading = false;
+         }
+
+         try {
+            fadeDm.setOpacity(98, fadeTerminal, var4);
+            if (stockBacking) {
+               fadeDm.setOpacity(101, fadeTerminal, var4);
+            }
+
+            maneuverOpacity = var4;
+         } catch (Throwable var6) {
             fading = false;
             if (!errorLogged) {
-                errorLogged = true;
-                Log.w("ClusterLayers", "fade failed: " + t);
+               errorLogged = true;
+               Log.w("ClusterLayers", "fade failed: " + var6);
             }
-        }
-    }
+         }
+      }
+   }
+
 
     private static void wakeFader() {
         synchronized (FADE_WAKE) {
@@ -546,5 +603,294 @@ public final class ClusterLayerController {
         }
         Log.i("ClusterLayers", line);
     }
+
+
+
+   private static boolean kdkIndependent;
+
+   public static final int RENDERER_PACK_UNREPORTED = 0;
+
+   public static final int RENDERER_PACK_NONE = 1;
+
+   public static final int RENDERER_PACK_LOADED = 2;
+
+   public static final int RENDERER_PACK_REJECTED = 3;
+
+   private static boolean customRgiPack;
+
+   private static int rendererPackStatus = 0;
+
+   private static boolean stockBacking;
+
+   private static int glassW;
+
+   private static int glassH;
+
+   private static int[] glassFlags;
+
+   private static int[] glassX;
+
+   private static int[] glassY;
+
+   private static long glassHoldUntil;
+
+   private static final long GLASS_MOVE_HOLD_MS = 600L;
+
+    /** V4.1 reconstructed setKdkIndependent behavior.
+     * Parameters: boolean. Returns: as declared; void methods update module state.
+     */
+public static void setKdkIndependent(boolean var0) {
+      boolean var1;
+      synchronized (LOCK) {
+         var1 = kdkIndependent != var0;
+         kdkIndependent = var0;
+      }
+
+      if (var1) {
+         Log.w("ClusterLayers", "arrow visibility " + (var0 ? "independent of" : "follows") + " VC FctID44");
+         reapply();
+      }
+   }
+
+
+    /** V4.1 reconstructed setGlassLayout behavior.
+     * Parameters: int,int,int[],int[],int[]. Returns: as declared; void methods update module state.
+     */
+public static void setGlassLayout(int var0, int var1, int[] var2, int[] var3, int[] var4) {
+      boolean var5;
+      String var6;
+      synchronized (LOCK) {
+         boolean var8 = var2 != null && var2.length == 4 && var3 != null && var4 != null && var0 > 0 && var1 > 0;
+         var5 = var8 != (glassFlags != null)
+            || var8 && (glassW != var0 || glassH != var1 || !sameInts(glassFlags, var2) || !sameInts(glassX, var3) || !sameInts(glassY, var4));
+         glassW = var8 ? var0 : 0;
+         glassH = var8 ? var1 : 0;
+         glassFlags = var8 ? var2 : null;
+         glassX = var8 ? var3 : null;
+         glassY = var8 ? var4 : null;
+         var6 = var8 ? glassDescription() : "kdk-slot";
+      }
+
+      if (var5) {
+         Log.w("ClusterLayers", "RGI window layout " + var6);
+         reapply();
+      }
+   }
+
+
+    /** V4.1 reconstructed isGlassLayout behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+public static boolean isGlassLayout() {
+      synchronized (LOCK) {
+         return glassFlags != null;
+      }
+   }
+
+
+    /** V4.1 reconstructed glassDescription behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private static String glassDescription() {
+      String[] var0 = new String[]{"classic_big", "classic_small", "sport_big", "sport_small"};
+      StringBuffer var1 = new StringBuffer("glass " + glassW + "x" + glassH);
+
+      for (int var2 = 0; var2 < 4; var2++) {
+         var1.append(' ').append(var0[var2]).append('=');
+         if ((glassFlags[var2] & 2) != 0) {
+            var1.append("hidden");
+         } else if ((glassFlags[var2] & 1) == 0) {
+            var1.append("unset");
+         } else {
+            var1.append(glassX[var2]).append(',').append(glassY[var2]);
+         }
+      }
+
+      return var1.toString();
+   }
+
+
+    /** V4.1 reconstructed sameInts behavior.
+     * Parameters: int[],int[]. Returns: as declared; void methods update module state.
+     */
+private static boolean sameInts(int[] var0, int[] var1) {
+      if (var0 == var1) {
+         return true;
+      } else if (var0 != null && var1 != null && var0.length == var1.length) {
+         for (int var2 = 0; var2 < var0.length; var2++) {
+            if (var0[var2] != var1[var2]) {
+               return false;
+            }
+         }
+
+         return true;
+      } else {
+         return false;
+      }
+   }
+
+
+    /** V4.1 reconstructed setCustomRgiPack behavior.
+     * Parameters: boolean. Returns: as declared; void methods update module state.
+     */
+public static void setCustomRgiPack(boolean var0) {
+      boolean var1;
+      synchronized (LOCK) {
+         var1 = customRgiPack != var0;
+         customRgiPack = var0;
+      }
+
+      if (var1) {
+         reapply();
+      }
+   }
+
+
+    /** V4.1 reconstructed setRendererPackStatus behavior.
+     * Parameters: int. Returns: as declared; void methods update module state.
+     */
+public static void setRendererPackStatus(int var0) {
+      boolean var1;
+      boolean var2;
+      synchronized (LOCK) {
+         var1 = rendererPackStatus != var0;
+         rendererPackStatus = var0;
+         var2 = customRgiPack;
+      }
+
+      if (var1) {
+         Log.w(
+            "ClusterLayers",
+            "renderer RGI pack "
+               + packStatusName(var0)
+               + (var0 == 3 ? " -> built-in arrow, treated as no pack (Sport SMALL stock backing)" : "")
+               + " rgi.conf pack="
+               + var2
+         );
+         reapply();
+      }
+   }
+
+
+    /** V4.1 reconstructed isCustomPackActive behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+public static boolean isCustomPackActive() {
+      synchronized (LOCK) {
+         return packActiveLocked();
+      }
+   }
+
+
+    /** V4.1 reconstructed packActiveLocked behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private static boolean packActiveLocked() {
+      return rendererPackStatus == 0 ? customRgiPack : rendererPackStatus == 2;
+   }
+
+
+    /** V4.1 reconstructed packStatusName behavior.
+     * Parameters: int. Returns: as declared; void methods update module state.
+     */
+private static String packStatusName(int var0) {
+      if (var0 == 1) {
+         return "none";
+      } else if (var0 == 2) {
+         return "loaded";
+      } else {
+         return var0 == 3 ? "rejected" : "unreported(" + var0 + ")";
+      }
+   }
+
+
+    /** V4.1 reconstructed applyGlass behavior.
+     * Parameters: IDisplayManagerKombiControl,int,boolean,int,int,int[],int[],int[],long. Returns: as declared; void methods update module state.
+     */
+private static void applyGlass(IDisplayManagerKombiControl var0, int var1, boolean var2, int var3, int var4, int[] var5, int[] var6, int[] var7, long var8) {
+      boolean var10 = !ScreenModule.isSmallScreenViewArea();
+      int var11 = (var2 ? 2 : 0) + (var10 ? 0 : 1);
+      boolean var12 = (var5[var11] & 1) != 0 && (var5[var11] & 2) == 0;
+      String var13 = "glass " + var6[var11] + "," + var7[var11] + " " + var3 + "x" + var4 + "/" + var1 + (var12 ? "" : " hidden");
+      if (!var13.equals(lastCrop)) {
+         if (maneuverOpacity != 0) {
+            fading = false;
+            var0.setOpacity(98, var1, 0);
+            maneuverOpacity = 0;
+         }
+
+         if (lastCrop != null) {
+            glassHoldUntil = var8 + 600L;
+         }
+
+         Log.w("ClusterLayers", "glass card " + var13 + " layout=" + (var2 ? "sport" : "classic") + "/" + (var10 ? "big" : "small"));
+      }
+
+      if (var12) {
+         var0.setCropping(98, var1, 0, 0, var3, var4, var6[var11], var7[var11], var3, var4);
+      }
+
+      lastCrop = var13;
+      stockBacking = false;
+      boolean var14 = var12 && var8 < glassHoldUntil;
+      if (var14) {
+         q7FallbackAt = glassHoldUntil;
+      }
+
+      fadeManeuverTo(var0, var1, var12 && !var14 ? 100 : 0, var8);
+      var0.setOpacity(101, var1, 0);
+      var0.setOpacity(102, var1, 0);
+   }
+
+
+    /** V4.1 reconstructed logDecision behavior.
+     * Parameters: ClusterLayerController.Geometry,boolean,int,boolean. Returns: as declared; void methods update module state.
+     */
+private static void logDecision(ClusterLayerController.Geometry var0, boolean var1, int var2, boolean var3) {
+      int var4 = var1 ? var0.popupCropX : var0.inTubeCropX;
+      int var5 = var1 ? var0.popupCropY : var0.inTubeCropY;
+      int var6 = var1 ? var0.popupCropW : var0.inTubeCropW;
+      int var7 = var1 ? var0.popupCropH : var0.inTubeCropH;
+      int var8 = var1 ? var0.popupX : var0.inTubeX;
+      int var9 = var1 ? var0.popupY : var0.inTubeY;
+      String var10 = "apply "
+         + var0.layoutName
+         + " view="
+         + (ScreenModule.isSmallScreenViewArea() ? "single" : "full")
+         + " stage="
+         + (var1 ? "popup" : "inTube")
+         + " backing="
+         + (var1 ? 102 : 101)
+         + " opacity="
+         + var2
+         + " stockBacking="
+         + (var3 ? "sport-small" : "off")
+         + " src=("
+         + var4
+         + ","
+         + var5
+         + " "
+         + var6
+         + "x"
+         + var7
+         + ") dst=("
+         + var8
+         + ","
+         + var9
+         + ") smallStageOffset=("
+         + var0.smallStageDX
+         + ","
+         + var0.smallStageDY
+         + ") [not applied]";
+      synchronized (LOCK) {
+         if (var10.equals(lastAppliedSignature)) {
+            return;
+         }
+
+         lastAppliedSignature = var10;
+      }
+
+      Log.w("ClusterLayers", var10);
+   }
 
 }

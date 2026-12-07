@@ -32,6 +32,8 @@
  */
 package com.luka.carplay.telephony;
 
+import de.audi.app.terminalmode.smartphone.IDSISmartphoneManager;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
@@ -174,43 +176,63 @@ public final class StockPhoneKeyFilter {
         }
         return o;
     }
+    /** V4.1 reconstructed findField behavior.
+     * Parameters: Class,String. Returns: as declared; void methods update module state.
+     */
+private static Field findField(Class var0, String var1) {
+      while (var0 != null && var0 != (java.lang.Object.class)) {
+         try {
+            return var0.getDeclaredField(var1);
+         } catch (NoSuchFieldException var3) {
+            var0 = var0.getSuperclass();
+         }
+      }
 
-    private static Field findField(Class c, String name) {
-        while (c != null && c != Object.class) {
-            try { return c.getDeclaredField(name); }
-            catch (NoSuchFieldException e) { c = c.getSuperclass(); }
-        }
-        return null;
-    }
+      return null;
+   }
+
 
     private static String name(Object o) {
         return o == null ? "null" : o.getClass().getName();
     }
 
-    /** Forwards every IPhoneCallController call to the stock CarPlay controller, except
-     * hook/hangup/flash while GatedPhoneService has a gated CarPlay call. */
-    private static final class Handler implements InvocationHandler {
-        final Object real;
+   private static final class Handler implements InvocationHandler {
+      final Object real;
 
-        Handler(Object real) { this.real = real; }
+      Handler(Object var1) {
+         this.real = var1;
+      }
 
-        public Object invoke(Object proxy, Method m, Object[] args) throws Throwable {
-            String n = m.getName();
-            if (m.getDeclaringClass() == Object.class) {
-                if ("equals".equals(n)) return args[0] == proxy ? Boolean.TRUE : Boolean.FALSE;
-                if ("hashCode".equals(n)) return new Integer(System.identityHashCode(proxy));
-                if ("toString".equals(n)) return "StockPhoneKeyFilter[" + real + "]";
+      public Object invoke(Object var1, Method var2, Object[] var3) throws Throwable {
+         String var4 = var2.getName();
+         if (var2.getDeclaringClass()
+            == (
+               java.lang.Object.class
+            )) {
+            if ("equals".equals(var4)) {
+               return var3[0] == var1 ? Boolean.TRUE : Boolean.FALSE;
             }
-            int id = "hook".equals(n) ? HOOK : "hangup".equals(n) ? HANGUP : "flash".equals(n) ? FLASH : -1;
-            if (id > 0 && args != null && args.length == 1 && GatedPhoneService.dropStockPhoneKey(id)) {
-                Log.w(TAG, "TELEPHONY_STOCK_HID_DROPPED " + n + "(" + args[0] + ")");
-                return null;                                  /* the VC's iAP2 copy acts */
+
+            if ("hashCode".equals(var4)) {
+               return new Integer(System.identityHashCode(var1));
             }
+
+            if ("toString".equals(var4)) {
+               return "StockPhoneKeyFilter[" + this.real + "]";
+            }
+         }
+
+         int var5 = "hook".equals(var4) ? 13 : ("hangup".equals(var4) ? 14 : ("flash".equals(var4) ? 20 : -1));
+         if (var5 > 0 && var3 != null && var3.length == 1 && GatedPhoneService.dropStockPhoneKey(var5)) {
+            Log.w("Telephony", "TELEPHONY_STOCK_HID_DROPPED " + var4 + "(" + var3[0] + ")");
+            return null;
+         } else {
             try {
-                return m.invoke(real, args);
-            } catch (InvocationTargetException e) {
-                throw e.getTargetException();
+               return var2.invoke(this.real, var3);
+            } catch (InvocationTargetException var7) {
+               throw var7.getTargetException();
             }
-        }
-    }
+         }
+      }
+   }
 }

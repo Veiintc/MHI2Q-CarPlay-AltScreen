@@ -3,7 +3,7 @@
  *
  * Vehicle contract:
  *   - Java is the sole terminal1 context writer.
- *   - ctx80={98,101,102,3}.
+ *   - ctx80 retains RGI layers and uses either CarPlay or OEM map layers.
  *   - BaseVideo demand is active+destination-ready.
  *   - every ctx80 acquisition is confirmed by getCurrentContextID(1)
  *     before compositeApplied becomes true.
@@ -13,6 +13,11 @@
  * ABI remains compatible with the existing unified carplay_hook.jar.
  */
 package com.luka.carplay.cluster;
+
+import com.luka.carplay.core.OemMapStartupGate;
+import com.luka.carplay.core.ScreenModule;
+import com.luka.carplay.framework.ElapsedClock;
+import com.luka.carplay.settings.CarPlayMenuConfig;
 
 import de.audi.atip.base.IFrameworkAccess;
 
@@ -107,6 +112,11 @@ public final class ClusterStateController {
     private static volatile int rgiWindowRevision;
     private static volatile int rgiConfirmedRevision;
     private static volatile boolean smallScreenViewArea;
+    private static volatile boolean clusterMapsEnabled = true;
+    private static final int[] STOCK_LAYERS = {20, 102, 101, 33};
+    private static final int[] CARPLAY_LAYERS = {98, 101, 102, 3};
+    private static final int[] CARPLAY_REFRESH_LAYERS = {101, 102, 3};
+    private static final int[] OEM_MAP_RGI_LAYERS = {98, 20, 102, 101, 33};
 
     private static String lastStateSignature = "";
     private static String lastContextMode = "";
@@ -245,28 +255,28 @@ public final class ClusterStateController {
         com.luka.carplay.core.ScreenModule.onViewAreaModeChanged(mode);
         geometryReapply("view-area-change");
     }
+    /** V4.1 reconstructed runLoop behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private static void runLoop() {
+      contextWriterThread = Thread.currentThread();
+      diag("worker running; writerThread=" + contextWriterThread.getName());
 
-    private static void runLoop() {
-        contextWriterThread = Thread.currentThread();
-        diag("worker running; writerThread=" + contextWriterThread.getName());
-        while (true) {
-            try {
-                /*
-                 * Keep the proven V2 display/control path higher priority than
-                 * the diagnostic OEM observer.  If a proprietary HMI model
-                 * lookup is slow or unavailable, it must never delay the first
-                 * ctx80 acquisition/reconcile.
-                 */
-                pollContextPolicy();
-                publishClusterOwnershipState();
-                pollOwnershipDiagnostics();
-                pollHmiState();
-            } catch (Throwable t) {
-                diag("ERROR poll failed: " + describe(t));
-            }
-            sleep(POLL_MS);
-        }
-    }
+      while (true) {
+         try {
+            pollContextPolicy();
+            publishClusterOwnershipState();
+            pollOwnershipDiagnostics();
+            pollHmiState();
+            ViewSizeEarlyTap.ensureInstalled(nowMs());
+         } catch (Throwable var1) {
+            diag("ERROR poll failed: " + describe(var1));
+         }
+
+         waitForNextPoll();
+      }
+   }
+
 
     /*
      * COLD_START_OWNERSHIP_DIAG_V1
@@ -390,118 +400,128 @@ public final class ClusterStateController {
                 + "/" + (baseReady ? "1" : "0"));
         }
     }
-
-    private static void pollHmiState() {
-        Object fw = frameworkAccess;
-        if (fw == null) {
-            observerStatus("frameworkAccess=null");
+    /** V4.1 reconstructed pollHmiState behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private static void pollHmiState() {
+      IFrameworkAccess var0 = frameworkAccess;
+      if (var0 == null) {
+         observerStatus("frameworkAccess=null");
+      } else {
+         Object var1;
+         try {
+            var1 = invokeNoArg(var0, "getHMIService");
+         } catch (Throwable var15) {
+            observerStatus("getHMIService failed: " + describe(var15));
             return;
-        }
+         }
 
-        Object hmi;
-        try {
-            hmi = invokeNoArg(fw, "getHMIService");
-        } catch (Throwable t) {
-            observerStatus("getHMIService failed: " + describe(t));
-            return;
-        }
-        if (hmi == null) {
+         if (var1 == null) {
             observerStatus("HMIService=null");
-            return;
-        }
+         } else {
+            int var2 = resolveNavViewSizeChoiceId();
+            if (var2 < 0) {
+               observerStatus("NAV_VIEW_SIZE_CHOICE id unresolved");
+            } else {
+               boolean var3;
+               String var4;
+               int var5;
+               try {
+                  Object var6 = invokeInt(var1, "getModel", var2);
+                  if (var6 == null) {
+                     observerStatus("NAV_VIEW_SIZE_CHOICE model=null");
+                     return;
+                  }
 
-        int choiceId = resolveNavViewSizeChoiceId();
-        if (choiceId < 0) {
-            observerStatus("NAV_VIEW_SIZE_CHOICE id unresolved");
-            return;
-        }
+                  var4 = var6.getClass().getName();
+                  Object var7 = invokeNoArg(var6, "getValue");
+                  if (!(var7 instanceof Integer)) {
+                     observerStatus("NAV_VIEW_SIZE_CHOICE value non-int class=" + var4);
+                     return;
+                  }
 
-        boolean small;
-        String choiceClass;
-        int choiceValue;
-        try {
-            Object model = invokeInt(hmi, "getModel", choiceId);
-            if (model == null) {
-                observerStatus("NAV_VIEW_SIZE_CHOICE model=null");
-                return;
+                  var5 = ((Integer)var7).intValue();
+                  var3 = var5 == 1;
+                  setViewAreaMode(var3 ? 1 : 0);
+               } catch (Throwable var17) {
+                  observerStatus("NAV_VIEW_SIZE_CHOICE read failed: " + describe(var17));
+                  return;
+               }
+
+               String var18 = "unknown";
+               Object var20 = null;
+               int var8 = 0;
+               int var9 = 0;
+
+               try {
+                  Object var10 = invokeInt(var1, "getHMITerminal", 1);
+                  if (var10 == null) {
+                     observerStatus("getHMITerminal(1)=null; choice=" + var5 + " class=" + var4);
+                     return;
+                  }
+
+                  var20 = invokeNoArg(var10, "getLayout");
+                  if (var20 == null) {
+                     observerStatus("terminal1 layout=null; choice=" + var5 + " class=" + var4);
+                     return;
+                  }
+
+                  var18 = var20.getClass().getName();
+                  var8 = readLayoutConstant(var20, 80);
+                  var9 = readLayoutConstant(var20, 81);
+               } catch (Throwable var16) {
+                  observerStatus("terminal/layout read failed: " + describe(var16) + " choice=" + var5 + " class=" + var4);
+                  return;
+               }
+
+               String var24 = var18.toLowerCase();
+               boolean var11 = var24.indexOf("sport") >= 0 || var8 != 0 || var9 != 0;
+               acceptLayoutObservation(var18, var11);
+               String var12 = var11 ? "SPORT" : "CLASSIC";
+               String var13 = var3 ? "SMALL" : "FULL";
+               if (compositeApplied) {
+                  pollOemGeometry(var1, var20, var5, var18, var13);
+               }
+
+               observerStatus(
+                  "ok choice=" + var5 + " choiceClass=" + var4 + " layoutClass=" + var18 + " c80=" + var8 + " c81=" + var9 + " -> " + var12 + "_" + var13
+               );
+               String var14 = var12
+                  + "/"
+                  + var13
+                  + "/"
+                  + var18
+                  + "/"
+                  + var8
+                  + "/"
+                  + var9
+                  + "/cp="
+                  + (carPlaySessionActive ? "1" : "0")
+                  + "/owned="
+                  + (isClusterOwned() ? "1" : "0")
+                  + "/rgi="
+                  + (rgiPresentationActive ? "1" : "0");
+               if (!var14.equals(lastStateSignature) && writeHmiState(var12, var13, var18, var8, var9)) {
+                  lastStateSignature = var14;
+                  diag("state published: " + var12 + "_" + var13 + " layoutClass=" + var18 + " c80=" + var8 + " c81=" + var9);
+               }
             }
-            choiceClass = model.getClass().getName();
-            Object value = invokeNoArg(model, "getValue");
-            if (!(value instanceof Integer)) {
-                observerStatus("NAV_VIEW_SIZE_CHOICE value non-int class=" + choiceClass);
-                return;
-            }
-            choiceValue = ((Integer)value).intValue();
-            small = choiceValue == 1;
-            setViewAreaMode(small ? VIEWAREA_SMALLSCREEN : VIEWAREA_FULLSCREEN);
-        } catch (Throwable t) {
-            observerStatus("NAV_VIEW_SIZE_CHOICE read failed: " + describe(t));
-            return;
-        }
+         }
+      }
+   }
 
-        String layoutName = "unknown";
-        Object layoutObject = null;
-        int smallDx = 0;
-        int smallDy = 0;
-        try {
-            Object terminal = invokeInt(hmi, "getHMITerminal", TERMINAL_CLUSTER);
-            if (terminal == null) {
-                observerStatus("getHMITerminal(1)=null; choice=" + choiceValue
-                    + " class=" + choiceClass);
-                return;
-            }
-            layoutObject = invokeNoArg(terminal, "getLayout");
-            if (layoutObject == null) {
-                observerStatus("terminal1 layout=null; choice=" + choiceValue
-                    + " class=" + choiceClass);
-                return;
-            }
-            layoutName = layoutObject.getClass().getName();
-            smallDx = readLayoutConstant(layoutObject, 80);
-            smallDy = readLayoutConstant(layoutObject, 81);
-        } catch (Throwable t) {
-            observerStatus("terminal/layout read failed: " + describe(t)
-                + " choice=" + choiceValue + " class=" + choiceClass);
-            return;
-        }
 
-        String lower = layoutName.toLowerCase();
-        boolean sport = lower.indexOf("sport") >= 0 || smallDx != 0 || smallDy != 0;
-        String layout = sport ? "SPORT" : "CLASSIC";
-        String view = small ? "SMALL" : "FULL";
-
-        /*
-         * The legacy CLASSIC/SPORT hint above is retained only for the old
-         * mmi-mirror-hmi.state compatibility file.  K1004 reverse engineering
-         * proved that the actual OEM geometry comes from ListModel 176 row 1;
-         * do not use the class-name hint as a geometry source.
-         */
-        /*
-         * Observation starts only after the proven Java80 composite has been
-         * physically verified.  This keeps all unproven ListModel176/reflection
-         * work out of the startup-critical path.
-         */
-        if (compositeApplied) {
-            pollOemGeometry(hmi, layoutObject, choiceValue, layoutName, view);
-        }
-
-        observerStatus("ok choice=" + choiceValue + " choiceClass=" + choiceClass
-            + " layoutClass=" + layoutName + " c80=" + smallDx + " c81=" + smallDy
-            + " -> " + layout + "_" + view);
-
-        String signature = layout + "/" + view + "/" + layoutName + "/"
-            + smallDx + "/" + smallDy
-            + "/cp=" + (carPlaySessionActive ? "1" : "0")
-            + "/owned=" + (isClusterOwned() ? "1" : "0")
-            + "/rgi=" + (rgiPresentationActive ? "1" : "0");
-        if (!signature.equals(lastStateSignature)) {
-            if (writeHmiState(layout, view, layoutName, smallDx, smallDy)) {
-                lastStateSignature = signature;
-                diag("state published: " + layout + "_" + view
-                    + " layoutClass=" + layoutName
-                    + " c80=" + smallDx + " c81=" + smallDy);
-            }
-        }
+    /** Publish the observed skin before reapplying RGI planes.
+     * @param layoutClass authoritative terminal layout class name
+     * @param sport whether this layout uses Sport geometry
+     * Returns: no value; unchanged observations do not write display properties.
+     */
+    private static void acceptLayoutObservation(String layoutClass, boolean sport) {
+        boolean changed = sportLayout != sport || !lastLayoutClass.equals(layoutClass);
+        sportLayout = sport;
+        lastLayoutClass = layoutClass;
+        if (changed && carPlaySessionActive)
+            geometryReapply("observed-layout-change");
     }
 
     /*
@@ -555,7 +575,7 @@ public final class ClusterStateController {
 
         boolean baseActive = new File(BASEVIDEO_ACTIVE_FILE).exists();
         boolean baseReady = new File(BASEVIDEO_READY_FILE).exists();
-        boolean wantComposite = (baseActive && baseReady) || rgiPresentationActive;
+        boolean wantComposite = wantsComposite(clusterMapsEnabled, baseActive && baseReady, rgiPresentationActive);
 
         if (!wantComposite) {
             if (ownershipIntent || compositeApplied || releasePending) {
@@ -711,8 +731,13 @@ public final class ClusterStateController {
     }
 
     private static boolean hasCompositeDemand() {
-        return rgiPresentationActive || (new File(BASEVIDEO_ACTIVE_FILE).exists()
-            && new File(BASEVIDEO_READY_FILE).exists());
+        boolean baseReady = clusterMapsEnabled && new File(BASEVIDEO_ACTIVE_FILE).exists()
+            && new File(BASEVIDEO_READY_FILE).exists();
+        return wantsComposite(clusterMapsEnabled, baseReady, rgiPresentationActive);
+    }
+
+    static boolean wantsComposite(boolean mapsEnabled, boolean baseReady, boolean rgiActive) {
+        return rgiActive || (mapsEnabled && baseReady);
     }
 
     private static Object displayManager() {
@@ -733,16 +758,31 @@ public final class ClusterStateController {
      * Slot81 is unused in our A5 table; G24 has OEM contexts there, so do not
      * overwrite it or silently apply the A5 composition to another platform. */
     public static void configureRgiRefreshContext(Object dm) {
+        boolean enabled = CarPlayMenuConfig.clusterMapsEnabled(new File(CarPlayMenuConfig.ROOT));
+        configureRgiRefreshContext(dm, enabled);
+    }
+
+    static void configureRgiRefreshContext(Object dm, boolean mapsEnabled) {
         try {
             Object[] contexts = displayContexts(dm);
             if (contexts == null || contexts.length <= CTX_RGI_REFRESH
                 || contexts[CTX_RGI_REFRESH] != null
-                || !contextHasLayers(contexts[CTX_COMPOSITE],
-                                     new int[]{98, 101, 102, 3})) return;
-            Class cls = contexts[CTX_COMPOSITE].getClass();
-            contexts[CTX_RGI_REFRESH] = cls.getConstructor(
-                new Class[]{Integer.TYPE, (new int[0]).getClass()}).newInstance(
-                new Object[]{new Integer(CTX_RGI_REFRESH), new int[]{101, 102, 3}});
+                || !contextHasLayers(contexts[CTX_COMPOSITE], CARPLAY_LAYERS)) return;
+            if (!mapsEnabled && !contextHasLayers(contexts[CTX_STOCK], STOCK_LAYERS)) {
+                diag("DISPLAY_MAPS setting=off result=unsupported_context");
+                mapsEnabled = true;
+            }
+            Class type = contexts[CTX_COMPOSITE].getClass();
+            java.lang.reflect.Constructor ctor = type.getConstructor(new Class[]{Integer.TYPE, int[].class});
+            Object refresh = ctor.newInstance(new Object[]{new Integer(CTX_RGI_REFRESH),
+                (mapsEnabled ? CARPLAY_REFRESH_LAYERS : STOCK_LAYERS).clone()});
+            if (!mapsEnabled) {
+                contexts[CTX_COMPOSITE] = ctor.newInstance(new Object[]{new Integer(CTX_COMPOSITE),
+                    OEM_MAP_RGI_LAYERS.clone()});
+            }
+            contexts[CTX_RGI_REFRESH] = refresh;
+            clusterMapsEnabled = mapsEnabled;
+            diag("DISPLAY_MAPS setting=" + (mapsEnabled ? "on" : "off") + " result=configured");
         } catch (Throwable t) {
             diag("RGI refresh context configuration failed: " + describe(t));
         }
@@ -773,8 +813,8 @@ public final class ClusterStateController {
         try {
             Object[] contexts = displayContexts(dm);
             return contexts != null && contexts.length > CTX_RGI_REFRESH
-                && contextHasLayers(contexts[CTX_COMPOSITE], new int[]{98, 101, 102, 3})
-                && contextHasLayers(contexts[CTX_RGI_REFRESH], new int[]{101, 102, 3});
+                && contextHasLayers(contexts[CTX_COMPOSITE], clusterMapsEnabled ? CARPLAY_LAYERS : OEM_MAP_RGI_LAYERS)
+                && contextHasLayers(contexts[CTX_RGI_REFRESH], clusterMapsEnabled ? CARPLAY_REFRESH_LAYERS : STOCK_LAYERS);
         } catch (Throwable t) { return false; }
     }
 
@@ -1434,41 +1474,51 @@ public final class ClusterStateController {
             diag("WARN geometry reapply failed reason=" + reason + ": " + describe(t));
         }
     }
+    /** V4.1 reconstructed writeHmiState behavior.
+     * Parameters: String,String,String,int,int. Returns: as declared; void methods update module state.
+     */
+private static boolean writeHmiState(String var0, String var1, String var2, int var3, int var4) {
+      File var5 = new File("/tmp/mmi-mirror-hmi.state");
+      FileOutputStream var6 = null;
 
-    private static boolean writeHmiState(String layout, String view,
-                                         String layoutName,
-                                         int smallDx, int smallDy) {
-        File tmp = new File(HMI_STATE_FILE + ".tmp");
-        File dst = new File(HMI_STATE_FILE);
-        FileOutputStream out = null;
-        try {
-            out = new FileOutputStream(tmp);
-            String text = "layout=" + layout + "\n"
-                + "view=" + view + "\n"
-                + "layout_name=" + layoutName + "\n"
-                + "small_stage_dx=" + smallDx + "\n"
-                + "small_stage_dy=" + smallDy + "\n"
-                + "carplay_session=" + (carPlaySessionActive ? "1" : "0") + "\n"
-                + "cluster_owned=" + (isClusterOwned() ? "1" : "0") + "\n"
-                + "rgi_active=" + (rgiPresentationActive ? "1" : "0") + "\n";
-            out.write(text.getBytes("UTF-8"));
-            out.flush();
-            out.close();
-            out = null;
-            if (dst.exists() && !dst.delete()) {
-                diag("WARN could not delete old state file before replace");
+      try {
+         String var7 = "layout="
+            + var0
+            + "\nview="
+            + var1
+            + "\nlayout_name="
+            + var2
+            + "\nsmall_stage_dx="
+            + var3
+            + "\nsmall_stage_dy="
+            + var4
+            + "\ncarplay_session="
+            + (carPlaySessionActive ? "1" : "0")
+            + "\ncluster_owned="
+            + (isClusterOwned() ? "1" : "0")
+            + "\nrgi_active="
+            + (rgiPresentationActive ? "1" : "0")
+            + "\neof=1\n";
+         var6 = new FileOutputStream(var5);
+         var6.write(var7.getBytes("UTF-8"));
+         var6.flush();
+         var6.close();
+         var6 = null;
+         return true;
+      } catch (Throwable var10) {
+         diag("ERROR state write failed: " + describe(var10));
+
+         try {
+            if (var6 != null) {
+               var6.close();
             }
-            if (!tmp.renameTo(dst)) {
-                copyFile(tmp, dst);
-                tmp.delete();
-            }
-            return true;
-        } catch (Throwable t) {
-            diag("ERROR state write failed: " + describe(t));
-            try { if (out != null) out.close(); } catch (Throwable ignored) {}
-            return false;
-        }
-    }
+         } catch (Throwable var9) {
+         }
+
+         return false;
+      }
+   }
+
 
     private static void observerStatus(String status) {
         if (status.equals(lastObserverStatus)) return;
@@ -1617,4 +1667,72 @@ public final class ClusterStateController {
             Thread.currentThread().interrupt();
         }
     }
+
+
+   private static final long FAST_POLL_MS = 10L;
+
+   private static final int FAST_POLLS = 12;
+
+   private static final Object POLL_WAKE = new Object();
+
+   private static int fastPollsLeft;
+
+   private static volatile String lastLayoutClass = "unknown";
+
+   private static volatile boolean sportLayout;
+
+    /** V4.1 reconstructed isSportLayout behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+public static boolean isSportLayout() {
+      return sportLayout;
+   }
+
+
+    /** V4.1 reconstructed isCarPlayActive behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+public static boolean isCarPlayActive() {
+      return carPlaySessionActive;
+   }
+
+
+    /** V4.1 reconstructed layoutClassName behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+public static String layoutClassName() {
+      return lastLayoutClass;
+   }
+
+
+    /** V4.1 reconstructed wakeForViewChange behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+public static void wakeForViewChange() {
+      synchronized (POLL_WAKE) {
+         fastPollsLeft = 12;
+         POLL_WAKE.notifyAll();
+      }
+   }
+
+
+    /** V4.1 reconstructed waitForNextPoll behavior.
+     * Parameters: none. Returns: as declared; void methods update module state.
+     */
+private static void waitForNextPoll() {
+      synchronized (POLL_WAKE) {
+         long var1 = 100L;
+         if (fastPollsLeft > 0) {
+            fastPollsLeft--;
+            var1 = 10L;
+         }
+
+         try {
+            POLL_WAKE.wait(var1);
+         } catch (InterruptedException var5) {
+            Thread.currentThread().interrupt();
+         }
+      }
+   }
+
 }

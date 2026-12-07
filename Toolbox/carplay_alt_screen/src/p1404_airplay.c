@@ -1,5 +1,6 @@
 /* p1404_airplay.c - AltScreen /info + SETUP negotiation and stream evidence. */
 #include "p1404_airplay.h"
+#include "alt_config.h"
 #include "p1404_abi.h"
 #include "altscreen_paths.h"
 #include "p1404_observe.h"
@@ -58,6 +59,28 @@ int alt_airplay_negotiation_geometry_ready(void) {
     return ALT111_BOOTSTRAP_WIDTH > 0u && ALT111_BOOTSTRAP_HEIGHT > 0u;
 }
 
+static struct alt_second_screen_config alt_card_cfg;
+static unsigned alt_card_cfg_present;
+static int alt_card_cfg_loaded;
+
+/* Load the immutable session configuration once. Parameters: none.
+ * Returns: none; publishes defaults when state files are incomplete/missing. */
+static void alt_ensure_config(void) {
+    if (!alt_card_cfg_loaded) {
+        alt_card_cfg_present = alt_second_screen_load(NULL, &alt_card_cfg);
+        alt_card_cfg_loaded = 1;
+    }
+}
+
+/* Convert physical display geometry to the negotiated phone canvas.
+ * Parameters: physical width/height and optional output pointers.
+ * Returns: alt_config_canvas's unchanged/scaled/capped/invalid status. */
+int alt_airplay_canvas_for_display(uint32_t width, uint32_t height,
+                                  uint32_t *out_width, uint32_t *out_height) {
+    alt_ensure_config();
+    return alt_config_canvas(&alt_card_cfg, width, height, out_width, out_height);
+}
+
 int alt_airplay_validate_runtime_geometry(uint32_t width, uint32_t height) {
     uint32_t advertised_width =
         __sync_fetch_and_add(&g_alt_advertised_width, 0u);
@@ -66,6 +89,7 @@ int alt_airplay_validate_runtime_geometry(uint32_t width, uint32_t height) {
     int provisional =
         __sync_fetch_and_add(&g_alt_advertised_geometry_provisional, 0);
 
+    (void)alt_airplay_canvas_for_display(width, height, &width, &height);
     if (!advertised_width || !advertised_height) return 1;
     if (advertised_width == width && advertised_height == height) {
         if (provisional)
@@ -450,128 +474,63 @@ struct alt_safe_rect {
     char source[32];
 };
 
-static void alt_trim_line(char *s) {
-    size_t n;
-    if (!s) return;
-    n = strlen(s);
-    while (n && (s[n - 1] == '\n' || s[n - 1] == '\r' ||
-                 s[n - 1] == ' ' || s[n - 1] == '\t'))
-        s[--n] = 0;
-}
-
-static int alt_kv_text(const char *line, const char *key,
-                       char *out, size_t cap) {
-    size_t n;
-    if (!line || !key || !out || !cap) return 0;
-    n = strlen(key);
-    if (strncmp(line, key, n) || line[n] != '=') return 0;
-    strncpy(out, line + n + 1u, cap - 1u);
-    out[cap - 1u] = 0;
-    alt_trim_line(out);
-    return 1;
-}
-
-static int alt_kv_i32(const char *line, const char *key, int *out) {
-    char *end = NULL;
-    long value;
-    size_t n;
-    if (!line || !key || !out) return 0;
-    n = strlen(key);
-    if (strncmp(line, key, n) || line[n] != '=') return 0;
-    value = strtol(line + n + 1u, &end, 10);
-    if (end == line + n + 1u || value < -8192L || value > 8192L) return 0;
-    *out = (int)value;
-    return 1;
-}
-
+/* Validate a nonempty safe rectangle against canvas w/h. Parameters: rectangle
+ * and unsigned canvas dimensions. Returns one if every edge is in bounds. */
 static int alt_safe_rect_valid(const struct alt_safe_rect *r,
                                uint32_t w, uint32_t h) {
     if (!r || !r->w || !r->h) return 0;
     if (r->x > w || r->y > h) return 0;
-    if (r->w > w - r->x || r->h > h - r->y) return 0;
-    return 1;
+    return r->w <= w - r->x && r->h <= h - r->y;
 }
 
+/* Read the shared HMI transaction for safe-area geometry. Parameters: output
+ * strings/capacities and offsets. Returns 1 only for a complete snapshot. */
 static int alt_load_hmi_layout(char *view, size_t view_cap,
                                char *layout, size_t layout_cap,
                                int *small_dx, int *small_dy) {
-    FILE *f;
-    char line[256];
-    int have_view = 0, have_layout = 0;
-    int have_dx = 0, have_dy = 0;
-    if (!view || !view_cap || !layout || !layout_cap ||
-        !small_dx || !small_dy) return 0;
-    view[0] = 0;
-    layout[0] = 0;
-    *small_dx = 0;
-    *small_dy = 0;
-    f = fopen("/tmp/mmi-mirror-hmi.state", "r");
-    if (!f) return 0;
-    while (fgets(line, sizeof(line), f)) {
-        alt_trim_line(line);
-        if (alt_kv_text(line, "view", view, view_cap))
-            have_view = 1;
-        else if (alt_kv_text(line, "layout_name", layout, layout_cap))
-            have_layout = 1;
-        else if (alt_kv_i32(line, "small_stage_dx", small_dx))
-            have_dx = 1;
-        else if (alt_kv_i32(line, "small_stage_dy", small_dy))
-            have_dy = 1;
-    }
-    fclose(f);
-
-    /*
-     * The vehicle-tested B9Sport layout has the stock map-plane SMALL offset
-     * (-476,0). Prefer the live Layout values from Java, but keep this verified
-     * fallback so a temporarily older state writer cannot silently center the
-     * Sport SMALL map.
-     */
-    if (have_layout && strstr(layout, "LayoutMIB2HighB9Sport")) {
-        if (!have_dx) *small_dx = -476;
-        if (!have_dy) *small_dy = 0;
-    }
-    return have_view && have_layout;
-}
-
-/*
- * Phone maneuver card (INSTALL WITH CARD / INSTALL WITH RGI CARD), ported from
- * the Logo tree. The installer leaves state/card.enabled; the green-menu CARD
- * LEFT/TOP/RIGHT entries write state/cluster-card-layout.txt (default top).
- * Only the FULL view of a known B9/Q7 layout has room for the card; SMALL and
- * unknown layouts keep the map-only context.
- */
-#define ALT_CARD_STATE_DIR "/mnt/app/root/carplay-altscreen/state/"
-static int alt_phone_card_profile(void) {
-    FILE *f = fopen(ALT_CARD_STATE_DIR "card.enabled", "r");
-    if (!f) return 0;
-    fclose(f);
+    struct alt_hmi_snapshot snapshot;
+    if (!view || !view_cap || !layout || !layout_cap || !small_dx || !small_dy)
+        return 0;
+    view[0] = layout[0] = 0;
+    *small_dx = *small_dy = 0;
+    if (!alt_hmi_load(NULL, &snapshot)) return 0;
+    snprintf(view, view_cap, "%s", snapshot.view);
+    snprintf(layout, layout_cap, "%s", snapshot.layout);
+    *small_dx = snapshot.small_dx;
+    *small_dy = snapshot.small_dy;
     return 1;
 }
 
-static int alt_phone_card_position(void) {
-    char mode[16];
-    FILE *f = fopen(ALT_CARD_STATE_DIR "cluster-card-layout.txt", "r");
-    mode[0] = 0;
-    if (f) {
-        if (!fgets(mode, sizeof(mode), f)) mode[0] = 0;
-        fclose(f);
-    }
-    alt_trim_line(mode);
-    if (!strcmp(mode, "left")) return 1;
-    if (!strcmp(mode, "right")) return 3;
-    return 2; /* top, and the default */
+/* Return whether phone cards are enabled. Parameters: none; returns boolean. */
+static int alt_phone_card_profile(void) {
+    alt_ensure_config();
+    return alt_card_cfg.card_enabled != 0u;
 }
 
+/* Resolve view/card from one complete HMI snapshot. Parameters: optional
+ * output pointers. Returns nothing; unknown/incomplete state fails closed. */
+void alt_airplay_hmi_targets(int *view, int *card) {
+    (void)alt_airplay_hmi_snapshot_targets(NULL, view, card);
+}
+
+/* Read one layout plus its view/card decisions. Parameters: optional snapshot
+ * and target outputs. Returns validity; never mixes two HMI file revisions. */
+int alt_airplay_hmi_snapshot_targets(struct alt_hmi_snapshot *out, int *view, int *card) {
+    struct alt_hmi_snapshot snapshot;
+    int valid = alt_hmi_load(NULL, &snapshot);
+    alt_ensure_config();
+    alt_hmi_targets(valid ? &snapshot : NULL, alt_card_cfg.card_enabled,
+                    alt_card_cfg.card_position, view, card);
+    if (valid && out) *out = snapshot;
+    return valid;
+}
+
+/* Resolve the card mode for the live HMI state. Parameters: none.
+ * Returns zero for SMALL/unknown layouts, otherwise the configured mode. */
 int alt_phone_card_mode(void) {
-    char view[16], layout[128];
-    int dx, dy;
-    if (!alt_phone_card_profile()) return 0;
-    if (!alt_load_hmi_layout(view, sizeof(view), layout, sizeof(layout), &dx, &dy))
-        return 0;
-    if (strcmp(view, "FULL") ||
-        (!strstr(layout, "LayoutMIB2HighB9") && !strstr(layout, "LayoutMIB2HighQ7")))
-        return 0;
-    return alt_phone_card_position();
+    int mode;
+    alt_airplay_hmi_targets(NULL, &mode);
+    return mode;
 }
 
 /*
@@ -585,7 +544,12 @@ struct alt_layout_rects { uint32_t full_x, full_w, small_x, small_w; int card; }
 static struct alt_layout_rects alt_layout_rects(void) {
     struct alt_layout_rects r;
     r.small_x = 490u; r.small_w = 460u;
-    if (alt_phone_card_profile()) {
+    char view[16], layout[128];
+    int dx, dy;
+    int foreign_layout = alt_load_hmi_layout(view, sizeof(view), layout,
+                                             sizeof(layout), &dx, &dy) &&
+        !strstr(layout, "LayoutMIB2HighB9") && !strstr(layout, "LayoutMIB2HighQ7");
+    if (alt_phone_card_profile() && !foreign_layout) {
         r.full_x = 300u; r.full_w = 840u; r.card = 1;
     } else {
         r.full_x = 370u; r.full_w = 700u; r.card = 0;
@@ -811,7 +775,26 @@ static cf_obj make_view_areas(uint32_t w, uint32_t h) {
  * vehicle-tuned vertical safe region top=72, bottom=450. Card profiles use the
  * Logo-tree layout (see alt_layout_rects).
  */
+/* Scale safe-area edges, retaining placement metadata in physical pixels.
+ * Parameters: rectangle, old physical canvas, new negotiated canvas.
+ * Returns: none; updates the four source rectangle coordinates in place. */
+static void alt_canvas_scale_rect(struct alt_safe_rect *r, uint32_t ow, uint32_t oh,
+                                   uint32_t nw, uint32_t nh) {
+    uint32_t right, bottom;
+    if (!r || !ow || !oh || (ow == nw && oh == nh)) return;
+    right = alt_div_u32((r->x + r->w) * nw + (ow >> 1), ow);
+    bottom = alt_div_u32((r->y + r->h) * nh + (oh >> 1), oh);
+    r->x = alt_div_u32(r->x * nw + (ow >> 1), ow);
+    r->y = alt_div_u32(r->y * nh + (oh >> 1), oh);
+    r->w = right > r->x ? right - r->x : 0u;
+    r->h = bottom > r->y ? bottom - r->y : 0u;
+}
+
+/* Build FULL/SMALL candidate areas for the negotiated canvas.
+ * Parameters: physical w/h, negotiated cw/ch, whether SMALL is supported.
+ * Returns: an owned CF array or NULL on allocation/geometry failure. */
 static cf_obj make_cluster_layout_view_areas(uint32_t w, uint32_t h,
+                                             uint32_t cw, uint32_t ch,
                                              int enable_two_areas) {
     struct alt_safe_rect full, small;
     struct alt_layout_rects g = alt_layout_rects();
@@ -830,7 +813,9 @@ static cf_obj make_cluster_layout_view_areas(uint32_t w, uint32_t h,
     full.h = 378u;
     if (!full.h || !alt_safe_rect_valid(&full, w, h)) goto fail;
 
-    v = rect_dict(w, h, 0u, 0u);
+    alt_canvas_scale_rect(&full, w, h, cw, ch);
+    if (!alt_safe_rect_valid(&full, cw, ch)) goto fail;
+    v = rect_dict(cw, ch, 0u, 0u);
     safe = rect_dict(full.w, full.h, full.x, full.y);
     if (!v || !safe || !cf_dict_set_cstr_obj(v, "safeArea", safe)) goto fail;
     cf_release_safe(safe); safe = NULL;
@@ -846,7 +831,9 @@ static cf_obj make_cluster_layout_view_areas(uint32_t w, uint32_t h,
     small.h = 378u;
     if (!small.h || !alt_safe_rect_valid(&small, w, h)) goto fail;
 
-    v = rect_dict(w, h, 0u, 0u);
+    alt_canvas_scale_rect(&small, w, h, cw, ch);
+    if (!alt_safe_rect_valid(&small, cw, ch)) goto fail;
+    v = rect_dict(cw, ch, 0u, 0u);
     safe = rect_dict(small.w, small.h, small.x, small.y);
     if (!v || !safe || !cf_dict_set_cstr_obj(v, "safeArea", safe)) goto fail;
     cf_release_safe(safe); safe = NULL;
@@ -879,7 +866,7 @@ static cf_obj make_i64_array_one(int64_t value) {
 
 void *alt_build_cluster_display(void) {
     const struct altscreen_display *d;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0, height = 0, canvas_width, canvas_height;
     uint32_t physical_width, physical_height;
     struct alt_safe_rect cluster_safe;
     cf_obj dict = NULL, areas = NULL, adjacent = NULL, vs = NULL;
@@ -920,17 +907,23 @@ void *alt_build_cluster_display(void) {
         altscreen_log("ERROR ALTINFO target display geometry unpublished type111_not_advertised=1");
         return NULL;
     }
-    __sync_lock_test_and_set(&g_alt_advertised_width, d->width_pixels);
-    __sync_lock_test_and_set(&g_alt_advertised_height, d->height_pixels);
+    (void)alt_airplay_canvas_for_display(d->width_pixels, d->height_pixels,
+                                        &canvas_width, &canvas_height);
+    __sync_lock_test_and_set(&g_alt_advertised_width, canvas_width);
+    __sync_lock_test_and_set(&g_alt_advertised_height, canvas_height);
     __sync_lock_test_and_set(&g_alt_advertised_geometry_provisional,
                              geometry_provisional ? 1 : 0);
     __sync_synchronize();
     altscreen_log("PHASE=ALT111_INFO_GEOMETRY_CONTRACT advertised=%ux%u provisional=%d live_geometry=%d renderer_must_match=1",
-                  d->width_pixels, d->height_pixels, geometry_provisional,
+                  canvas_width, canvas_height, geometry_provisional,
                   geometry_provisional ? 0 : 1);
     /* Match LIVI getInfo.displayEntry when physical panel size is unavailable. */
     physical_width = d->width_mm ? d->width_mm : 200u;
     physical_height = d->height_mm;
+    if ((alt_card_cfg_present & 2u) && alt_card_cfg.physical_width && alt_card_cfg.physical_height) {
+        physical_width = alt_card_cfg.physical_width;
+        physical_height = alt_card_cfg.physical_height;
+    }
     if (!physical_height) {
         uint32_t scaled = physical_width * d->height_pixels;
         physical_height = alt_div_u32(scaled + (d->width_pixels >> 1),
@@ -945,9 +938,9 @@ void *alt_build_cluster_display(void) {
         return NULL;
     }
     if (!set_i64(dict, "type", (int64_t)d->stream_type) ||
-        !set_i64(dict, "maxFPS", (int64_t)d->max_fps) ||
-        !set_i64(dict, "widthPixels", (int64_t)d->width_pixels) ||
-        !set_i64(dict, "heightPixels", (int64_t)d->height_pixels) ||
+        !set_i64(dict, "maxFPS", (int64_t)alt_card_cfg.fps) ||
+        !set_i64(dict, "widthPixels", (int64_t)canvas_width) ||
+        !set_i64(dict, "heightPixels", (int64_t)canvas_height) ||
         !set_i64(dict, "widthPhysical", (int64_t)physical_width) ||
         !set_i64(dict, "heightPhysical", (int64_t)physical_height) ||
         !set_i64(dict, "features", DISPLAY_FEATURE_KNOBS |
@@ -978,11 +971,13 @@ void *alt_build_cluster_display(void) {
      * requirement on cold start.
      */
     areas = make_cluster_layout_view_areas(
-        d->width_pixels, d->height_pixels, two_area_capable);
+        d->width_pixels, d->height_pixels, canvas_width, canvas_height, two_area_capable);
     if (!areas) {
         altscreen_log("ERROR ALTAREA failed to build cluster viewAreas");
         goto fail;
     }
+    alt_canvas_scale_rect(&cluster_safe, d->width_pixels, d->height_pixels,
+                          canvas_width, canvas_height);
     if (two_area_capable) {
         adjacent = make_i64_array_one(initial_view_area ? 0 : 1);
         if (!adjacent) goto fail;
@@ -1030,7 +1025,7 @@ void *alt_build_cluster_display(void) {
                       g.small_x, g.small_w);
     }
     altscreen_log("ALTINFO built type=%u %ux%u@%u uuid=%s features=0x%x input=%d fields=%u",
-                  d->stream_type, d->width_pixels, d->height_pixels, d->max_fps,
+                  d->stream_type, canvas_width, canvas_height, alt_card_cfg.fps,
                   d->uuid, DISPLAY_FEATURE_KNOBS | DISPLAY_FEATURE_HIGH_FIDELITY_TOUCH,
                   PRIMARY_INPUT_KNOBS, cf_dict_count ? cf_dict_count(dict) : 0u);
     return dict;

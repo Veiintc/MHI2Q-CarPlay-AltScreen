@@ -63,8 +63,18 @@ PF_DIR="$(p /mnt/system/etc)"
 UNIVERSAL_REL="/mnt/app/root/carplay-altscreen/lib/libcarplay_altscreen.so"
 UNIVERSAL_DST="$(p "$UNIVERSAL_REL")"
 CHAIN_LOCK="$STATE/.chain_test.lock"
+# V4.0 in-car redundant stock-backup copy (best-effort). Mirrors the completed
+# SD backup into the car eMMC so RESTORE survives a lost/damaged SD backup.
+INCAR_HELPER="$VOLUME/Toolbox/scripts/altscreen_incar_backup.sh"
+INCAR_ROOT="$(p /mnt/boardbook/altscreenbackup)"
+INCAR_OK=0
+if [ -f "$INCAR_HELPER" ]; then . "$INCAR_HELPER" && INCAR_OK=1; fi
 
 ensure_dirs "$SD/logs" "$TXN_ROOT" || { echo "INSTALL=REFUSED reason=SD_NOT_WRITABLE production_changed=NO"; exit 1; }
+# Ring at 8 MiB: the current journal plus one previous (.1) stay within 16 MiB
+# (user decision 2026-11-05).  The SD card supports rename.
+txn_log_bytes=$(wc -c < "$LOG" 2>/dev/null | awk '{ print $1 + 0 }')
+if [ "${txn_log_bytes:-0}" -ge 8388608 ]; then rm -f "$LOG.1" 2>/dev/null; mv -f "$LOG" "$LOG.1" 2>/dev/null || true; fi
 printf '' >> "$LOG" 2>/dev/null || { echo "INSTALL=REFUSED reason=SD_LOG_NOT_WRITABLE production_changed=NO"; exit 1; }
 exec 3>&1
 exec >> "$LOG" 2>&1
@@ -112,18 +122,24 @@ size(){ n=$(wc -c < "$1" 2>/dev/null || echo 0); set -- $n; echo "${1:-0}"; }
 same(){ [ -f "$1" ] && [ -f "$2" ] && [ "$(size "$1")" = "$(size "$2")" ] && [ "$(cksum < "$1")" = "$(cksum < "$2")" ]; }
 find_startup(){ for f in "$(p /mnt/system/etc/boot/startup.sh)" "$(p /etc/boot/startup.sh)"; do [ -f "$f" ] && { echo "$f"; return 0; }; done; return 1; }
 
-dir_manifest(){
+# Build a complete manifest or fail; never hide find/sort/read errors in a pipe.
+# Parameters: source directory, output manifest. Returns: zero only on full scan.
+dir_manifest() (
   src=$1; out=$2
-  if [ ! -d "$src" ]; then printf '' > "$out"; return 0; fi
+  [ -d "$src" ] && [ ! -L "$src" ] || return 1
+  list="$out.list"
+  trap 'rm -f "$list" "$list.raw" "$list.raw.err"' 0
+  list_snapshot_tree "$src" f "$list.raw" || return 1
+  sort "$list.raw" > "$list" || return 1
   (
     cd "$src" || exit 1
-    find . -type f -print 2>/dev/null | sort | while IFS= read -r rel; do
-      [ -f "$rel" ] || continue
-      c=$(cksum < "$rel") || exit 1
-      printf '%s|%s\n' "$rel" "$c"
-    done
+    while IFS= read -r rel; do
+      [ -f "$rel" ] && [ ! -L "$rel" ] || exit 1
+      sum=$(cksum < "$rel") || exit 1
+      printf '%s|%s\n' "$rel" "$sum" || exit 1
+    done < "$list"
   ) > "$out"
-}
+)
 same_dir_exact(){
   a=$1; b=$2; ta="$TXN/.manifest_a.$$"; tb="$TXN/.manifest_b.$$"
   dir_manifest "$a" "$ta" && dir_manifest "$b" "$tb" && cmp -s "$ta" "$tb"
@@ -285,10 +301,23 @@ restore_dir(){
     tmp="${dst}.install-rollback.new"
     rm -rf "$tmp" 2>/dev/null || true
     ensure_dirs "$tmp" || return 1
-    cp -R "$src/." "$tmp/" || return 1
+    # Keep helper variables in a subshell; reuse the verified FAT fallback.
+    ( copy_snapshot_tree "$src" "$tmp" ) || return 1
     same_dir_exact "$src" "$tmp" || { rm -rf "$tmp" 2>/dev/null || true; return 1; }
-    rm -rf "$dst" 2>/dev/null || { rm -rf "$tmp" 2>/dev/null || true; return 1; }
-    mv "$tmp" "$dst"
+    previous="${dst}.rollback.previous"
+    # An earlier interrupted publication can leave previous without dst.
+    if [ -e "$previous" ] && [ ! -e "$dst" ]; then
+      mv "$previous" "$dst" || return 1
+    fi
+    [ ! -e "$previous" ] || rm -rf "$previous" || return 1
+    if [ -e "$dst" ]; then mv "$dst" "$previous" || return 1; fi
+    if mv "$tmp" "$dst"; then
+      sync || return 1
+      rm -rf "$previous" || return 1
+    else
+      [ ! -e "$previous" ] || mv "$previous" "$dst" || return 1
+      return 1
+    fi
   else
     rm -rf "$dst" 2>/dev/null || return 1
   fi
@@ -544,6 +573,10 @@ recover_stale(){
     log "STALE_INSTALL_TRANSACTION=RECOVERED persistent_state=PRE_INSTALL"
     return 0
   fi
+  if [ -f "$TXN/APPLYING" ] || [ -f "$TXN/ROLLBACK_INCOMPLETE" ]; then
+    log "TRANSACTION_RECOVERY=REFUSED reason=PREPARED_MARKER_MISSING recovery_required=YES transaction_retained=$TXN"
+    return 1
+  fi
   log "STALE_INSTALL_TRANSACTION=INCOMPLETE_PREPARE action=CLEANUP production_changed=NO"
   rm -rf "$TXN" || return 1
   return 0
@@ -576,24 +609,11 @@ verify_installed(){
     { log "INSTALL_VERIFY=FAIL reason=HMI_JAR_MISMATCH"; return 1; }
   same "$VOLUME/Toolbox/carplay_alt_screen/hmi/BUILD_INFO.txt" "$RUNTIME/state/hmi-build-info.txt" ||
     { log "INSTALL_VERIFY=FAIL reason=HMI_IDENTITY_METADATA_MISMATCH"; return 1; }
-  case "${ALTS_INSTALL_RGI_MODE:-WITH}" in
-    NO)
-      [ -f "$RUNTIME/state/rgi.disabled" ] || { log "INSTALL_VERIFY=FAIL reason=NO_RGI_MARKER_MISSING"; return 1; }
-      awk -v query=/mnt/app/root/carplay-altscreen/lib/libcarplay_rgi_meta.so -f "$PRELOAD_AWK" "$SI" >/dev/null 2>&1 ||
-        { log "INSTALL_VERIFY=FAIL reason=NO_RGI_COVERART_PRELOAD_MISSING"; return 1; }
-      ;;
-    WITH)
-      [ ! -e "$RUNTIME/state/rgi.disabled" ] || { log "INSTALL_VERIFY=FAIL reason=WITH_RGI_DISABLED"; return 1; }
-      awk -v query=/mnt/app/root/carplay-altscreen/lib/libcarplay_rgi_meta.so -f "$PRELOAD_AWK" "$SI" >/dev/null 2>&1 ||
-        { log "INSTALL_VERIFY=FAIL reason=WITH_RGI_PRELOAD_MISSING"; return 1; }
-      ;;
-    *) log "INSTALL_VERIFY=FAIL reason=INVALID_RGI_MODE"; return 1 ;;
-  esac
-  case "${ALTS_INSTALL_CARD_MODE:-NO}" in
-    WITH) [ -f "$RUNTIME/state/card.enabled" ] || { log "INSTALL_VERIFY=FAIL reason=CARD_MARKER_MISSING"; return 1; } ;;
-    NO) [ ! -e "$RUNTIME/state/card.enabled" ] || { log "INSTALL_VERIFY=FAIL reason=CARD_UNEXPECTEDLY_ENABLED"; return 1; } ;;
-    *) log "INSTALL_VERIFY=FAIL reason=INVALID_CARD_MODE"; return 1 ;;
-  esac
+  # V4.0: one INSTALL.  The native library is always preloaded (route text,
+  # cover art, RGI); config.ini / a custom RGI pack decide at boot whether RGI
+  # draws (state/rgi.conf, written by the config framework altscreen_config.sh).
+  awk -v query=/mnt/app/root/carplay-altscreen/lib/libcarplay_rgi_meta.so -f "$PRELOAD_AWK" "$SI" >/dev/null 2>&1 ||
+    { log "INSTALL_VERIFY=FAIL reason=RGI_PRELOAD_MISSING"; return 1; }
   same "$UNIVERSAL_SOURCE" "$UNIVERSAL_DST" ||
     { log "INSTALL_VERIFY=FAIL reason=UNIVERSAL_HOOK_MISMATCH"; return 1; }
   same "$VOLUME/Toolbox/carplay_alt_screen/rgi_meta/libcarplay_rgi_meta.so" "$RUNTIME/lib/libcarplay_rgi_meta.so" ||
@@ -611,7 +631,7 @@ verify_installed(){
     { log "INSTALL_VERIFY=FAIL reason=MIRROR_BINARY_MISSING"; return 1; }
   [ -x "$RUNTIME/bin/mirror/start_vehicle.sh" ] ||
     { log "INSTALL_VERIFY=FAIL reason=MIRROR_START_MISSING"; return 1; }
-  for mirror_file in carplay-alt111-mirror-display start_vehicle.sh stop_vehicle.sh stream_supervisor.sh rgi_supervisor.sh BUILD_INFO.txt SHA256SUMS LICENSE.MMI-MIRROR; do
+  for mirror_file in carplay-alt111-mirror-display start_vehicle.sh stop_vehicle.sh stream_supervisor.sh rgi_supervisor.sh altscreen_config.sh altscreen_config_screen.sh altscreen_config_card.sh altscreen_config_rgi.sh altscreen_config_siri.sh BUILD_INFO.txt SHA256SUMS LICENSE.MMI-MIRROR; do
     same "$VOLUME/Toolbox/carplay_alt_screen/mirror_display/release/$mirror_file" "$RUNTIME/bin/mirror/$mirror_file" ||
       { log "INSTALL_VERIFY=FAIL reason=MIRROR_RUNTIME_MISMATCH file=$mirror_file"; return 1; }
   done
@@ -675,6 +695,28 @@ verify_installed(){
   log "INSTALL_VERIFY=PASS runtime=owned jar=project_owned_verified native_preload=verified diagnostics=verified sd_state=verified recovery_set=verified firewall=$firewall"
   return 0
 }
+# V4.0 disclaimer gate: drop a one-shot marker into the published runtime so the
+# mirror plays the disclaimer once on the first boot that runs a customized
+# config.ini, then deletes it. Best-effort and never fatal to INSTALL: a missing
+# marker just means the disclaimer never plays. Reuses the /mnt/app RW remount
+# pattern; the marker lives inside the runtime dir so rollback/RESTORE remove it
+# with the rest of the runtime.
+create_disclaimer_mark(){
+  mark="$(p /mnt/app/root/carplay-altscreen/disclaimer.mark)"
+  rtdir="$(p /mnt/app/root/carplay-altscreen)"
+  [ -d "$rtdir" ] || { log "DISCLAIMER_MARK=SKIP reason=runtime_absent (non-fatal)"; return 0; }
+  mark_rw=0
+  if mount_app_rw >/dev/null 2>&1; then mark_rw=1; APP_RW=1; fi
+  if printf '' > "$mark" 2>/dev/null; then
+    chmod 644 "$mark" 2>/dev/null || true
+    log "DISCLAIMER_MARK=CREATED path=/mnt/app/root/carplay-altscreen/disclaimer.mark"
+  else
+    log "DISCLAIMER_MARK=SKIP reason=write_failed (non-fatal)"
+  fi
+  [ "$mark_rw" = 0 ] || { mount_app_ro >/dev/null 2>&1 && APP_RW=0 || true; }
+  return 0
+}
+
 fail(){
   msg=$1
   if [ "${COMMIT_DURABLE:-0}" = 1 ]; then
@@ -759,6 +801,7 @@ else
 fi
 
 verify_installed || fail "final installed-state verification failed"
+create_disclaimer_mark
 sync >/dev/null 2>&1 || fail "sync failed before install commit"
 touch "$TXN/COMMITTED" || fail "cannot commit install transaction"
 sync >/dev/null 2>&1 || fail "cannot durably commit install transaction"
@@ -766,6 +809,9 @@ COMMIT_DURABLE=1
 trap - 1 2 15
 TXN_READY=0
 log "INSTALL=PASS transaction=COMMITTED persistent_state=INSTALLED reboot_required=YES"
+# Stock backup is confirmed on the SD (verify_installed passed); mirror it into
+# the car eMMC. Post-commit and best-effort: a failure never undoes the install.
+[ "$INCAR_OK" = 1 ] && incar_mirror "$BACKUP" "$INCAR_ROOT" || true
 rm -rf "$TXN" 2>/dev/null || log "WARN: committed install transaction retained; next INSTALL/RESTORE will clean it"
 sync >/dev/null 2>&1 || log "WARN: committed transaction cleanup was not durably synced; terminal COMMITTED residue is non-blocking"
 trap - 1 2 15

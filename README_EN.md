@@ -1,8 +1,19 @@
-# MIB2 Toolbox — CarPlay AltScreen V3.8 Fix1
+# MIB2 Toolbox — CarPlay AltScreen V4.2
 
 **English** | [简体中文](README.md)
 
 This project is designed for the Audi **MHI2Q** platform and displays the **native CarPlay AltScreen / secondary navigation view** directly on the vehicle's **Virtual Cockpit**. The core display path has been verified in a vehicle. Read this document in full before making changes to the head unit.
+
+**V4.2 update (plain-language):**
+
+- **Connect the iPhone wirelessly** with [LuKa's receiver](https://github.com/luka-dev/mib2q-carplay-rgi). Wired and wireless CarPlay have separate switches. The existing AltScreen cluster display and steering-wheel scroll zoom are retained.
+- **Open CarPlay pages with the console keys.** While CarPlay is connected, a short press opens Navigation (NAV/MAP), Now Playing (MEDIA), Phone (TEL), or Media (RADIO). The switch is off by default and applies as soon as it is saved.
+- **The touchpad dot gives click feedback.** Swipe to show the dot, press the knob to click and briefly enlarge it, or hold the knob while swiping to drag. Two-finger swipes are supported. Pinch requires the receiver to enable two-contact input.
+- **Set the cluster map and turn arrows separately.** Turning off the CarPlay map leaves the stock map and independent RGI arrows available. Long-distance guidance can show the next turn at all times or follow the road until the turn is closer. Automatically hiding map cards during guidance is currently unavailable.
+- **CarPlay Settings groups the controls by purpose.** The groups cover keys and touchpad, navigation guidance, the secondary display, system actions, and wireless settings. System actions can open the green or red menu or reboot MMI.
+- **Use one SD card to install, restore, or collect logs** through the existing `Update Toolbox` and `MMI-Cockpit-Carplay` green-menu entries. The installer backs up the existing files. Incident and wireless usage logs rotate on the SD card.
+
+See the [V4.2 SD installation, restore, and diagnostics guide](Tools/v42-sd/README.md).
 
 **V3.8 Fix1 update (plain-language: the things that were fixed):**
 - **Answering a CarPlay call from the cluster or the steering wheel connected it, then hung it up a second or two later** — the call now stays connected until you hang up. (Validated in a vehicle.)
@@ -290,6 +301,8 @@ Build output goes to `dev-build/` or `mirror_display/build/` (not tracked in git
 
 ## Installation and testing
 
+For the **V4.2 bundle**, follow the [V4.2 SD guide](Tools/v42-sd/README.md). Extract the bundle to the root of a FAT32 SD card, run `MQBCoding → Update Toolbox` from the green menu, then open `MQBCoding → Customization → MMI-Cockpit-Carplay` and select `INSTALL`. The installer checks component fingerprints against its compatibility profiles. Use `RESTORE ORIGINAL` in the same menu to return to the state before this install. The instructions below are for V3.8 Fix1.
+
 > [!IMPORTANT]
 > **This repository is now an AltScreen overlay only. It no longer contains the complete MIB2 Toolbox installer.**
 >
@@ -504,6 +517,14 @@ main
 The current public release prioritizes stable installation, normal use, and reliable recovery.
 
 ### Changelog
+
+**V4.2**
+
+- Integrates LuKa wireless CarPlay. Bluetooth handles pairing and reconnection, and Wi-Fi carries the session. The wireless and USB switches apply to the next connection. Bluetooth handoff defaults to off. When enabled, it requires confirmed two-way Wi-Fi traffic and a disconnect request from the phone.
+- Retains the Private111 cluster display and steering-wheel scroll zoom. The cluster map switch, frame rate, resolution, and physical size apply after an MMI restart. The maneuver preview applies on the next RGI navigation update.
+- Console shortcuts apply immediately when saved. Long presses and TEL during calls retain stock handling. Touchpad mode applies after reconnecting CarPlay.
+- Installs, backs up, restores, and rolls back from the green menu. `COLLECT INCIDENT` captures diagnostics and `COLLECT WIRELESS USAGE` records 60 seconds of CPU, estimated process memory, wireless interface status, and traffic. Each log type keeps three files, with `.0` the newest.
+- Earlier vehicle trials showed the main and cluster displays working over wired and wireless connections. The integrated V4.2 bundle passed local install and restore tests. Sustained display, scroll zoom, two-finger gestures, and wireless reconnection after a reboot still require a vehicle retest with this bundle.
 
 **V3.8 Fix1**
 

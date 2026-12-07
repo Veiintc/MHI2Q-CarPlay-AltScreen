@@ -41,6 +41,21 @@ ensure_dirs() {
     return 0
 }
 
+# Backup member name of an absolute stock path: every "/" becomes "_"
+# (/eso/bin/apps/dio_manager -> _eso_bin_apps_dio_manager).  Pure shell, no tr:
+# the car's tr (/mnt/app/armle/usr/bin/tr) intermittently dies with SIGSEGV,
+# which would turn the name into "" and point backup/restore at files/ itself.
+alts_files_key() {
+    alts_fk_rest=$1; alts_fk_out=
+    while :; do
+        case "$alts_fk_rest" in
+            */*) alts_fk_out="$alts_fk_out${alts_fk_rest%%/*}_"; alts_fk_rest=${alts_fk_rest#*/} ;;
+            *) alts_fk_out="$alts_fk_out$alts_fk_rest"; break ;;
+        esac
+    done
+    printf '%s\n' "$alts_fk_out"
+}
+
 PROG=altscreen_chain_test_universal
 TESTING=${ALTSCREEN_CHAIN_TESTING:-0}
 FIXED_ROOT=""
@@ -366,7 +381,7 @@ verify_backup() (
         # lines alone could accept duplicates and leave another file unrestored.
         case "$seen" in *" $role "*) return 1 ;; esac
         seen="$seen$role "
-        member="$BACKUP_DIR/files/$(echo "$rel" | tr '/' '_')"
+        member="$BACKUP_DIR/files/$(alts_files_key "$rel")"
         [ -s "$member" ] && [ -f "$member.cksum" ] && [ "$(cksum < "$member")" = "$(cat "$member.cksum")" ] || return 1
         count=$((count+1))
     done < "$BACKUP_MANIFEST"
@@ -442,7 +457,7 @@ verify_backup_identity() (
     fi
     while IFS= read -r rel; do
         case "$rel" in *.json) continue ;; esac
-        src="$BACKUP_DIR/files/$(echo "$rel" | tr '/' '_')"
+        src="$BACKUP_DIR/files/$(alts_files_key "$rel")"
         same_bytes "$src" "$(p "$rel")" || {
             say "BACKUP_IDENTITY=REFUSED reason=STOCK_BINARY_MISMATCH path=$rel production_changed=NO"; return 1;
         }
@@ -621,7 +636,7 @@ backup_originals() (
     nme_rel=$(locate_first "$LIVE_NME_CANDIDATES") || return 1
     for rel in "$dio_rel" "$LIVE_LIBAIRPLAY" "$nme_rel" "$LIVE_JSON_SI" "$LIVE_JSON_DIO"; do
         src=$(p "$rel"); nonempty "$src" || return 1
-        dst="$stage/files/$(echo "$rel" | tr '/' '_')"
+        dst="$stage/files/$(alts_files_key "$rel")"
         cp "$src" "$dst" && same_bytes "$src" "$dst" || return 1
         cksum < "$dst" > "$dst.cksum" || return 1
         echo "$rel" >> "$stage/manifest.txt" || return 1
@@ -708,7 +723,7 @@ backup_firewall_variants() (
     mv "$tmp" "$FIREWALL_VARIANT_BACKUP_DIR" || { rm -rf "$tmp"; return 1; }
     touch "$FIREWALL_VARIANT_COMPLETE" || return 1
     verify_firewall_variant_backup || return 1
-    say "FIREWALL_VARIANT_BACKUP=CREATED files=$(tr '\n' ',' < "$FIREWALL_VARIANT_BACKUP_DIR/list")"
+    say "FIREWALL_VARIANT_BACKUP=CREATED files=$(awk '{ printf "%s,", $0 }' "$FIREWALL_VARIANT_BACKUP_DIR/list")"
 )
 
 verify_universal_backup() (
@@ -829,7 +844,7 @@ install_static_firewall_rule() (
         return 0
     fi
     static_firewall_rule_present "$live" || return 1
-    for name in $(echo "$patched" | tr ',' ' '); do
+    for name in $(printf '%s\n' "$patched" | awk '{ gsub(",", " "); print }'); do
         static_firewall_rule_present "$pf_dir/$name" || return 1
     done
     say "FIREWALL=TYPE111_STATIC_FIXED_PORT port=$FIREWALL_STATIC_PORT interface=carplay0 syntax=$syntax variants=${patched:-NONE} effective=AFTER_REBOOT runtime_fallback=EPHEMERAL_EXACT_PORT"
@@ -914,7 +929,7 @@ restore_originals() (
     verify_backup_identity || return 1
     while IFS= read -r rel; do
         [ -n "$rel" ] || continue
-        src="$BACKUP_DIR/files/$(echo "$rel" | tr '/' '_')"; dst=$(p "$rel"); mode=755
+        src="$BACKUP_DIR/files/$(alts_files_key "$rel")"; dst=$(p "$rel"); mode=755
         case "$rel" in
           *.json) mode=644 ;;
           *)
@@ -955,8 +970,6 @@ check_sources(){
 }
 
 cmd_install(){
-    rgi_mode=${ALTS_INSTALL_RGI_MODE:-WITH}
-    case "$rgi_mode" in NO|WITH) ;; *) say "FAIL: invalid RGI install mode"; return 1 ;; esac
     lock_acquire
     ensure_dirs "$TXN_DIR" || { lock_release; return 1; }
     system_space_snapshot install_begin
@@ -978,9 +991,10 @@ cmd_install(){
         cfg_rgi="$TXN_DIR/rgi-preload-config"
         cfg="$TXN_DIR/universal-config"
         rgi_preload="$RGI_META_REL"
-        # The shared native library also receives song cover art. NO keeps the
+        # The shared native library also receives song cover art and keeps the
         # routeguidance module for the lower-bar route text (road + ETA); the
-        # persistent rgi.disabled policy disables only the maneuver renderer.
+        # boot-time rgi.disabled policy (config.ini) disables only the maneuver
+        # renderer.
         awk -v hook="$rgi_preload" -v exclude2="$RGI_META_REL" -v allow_absent=1 \
             -v exclude=/mnt/app/root/hooks/libcarplay_hook.so \
             -v insert_if_absent=1 -f "$PRELOAD_AWK" "$(p "$LIVE_JSON_SI")" > "$cfg_rgi" || goto_fail=1
@@ -1030,7 +1044,7 @@ cmd_install(){
     cleanup_txn
     say "FIRMWARE_PROFILE=UNIVERSAL source=aug22_unified_policy stock_reuse=YES"
     say "UNIVERSAL_PRELOAD=INSTALLED path=$UNIVERSAL_REL resolver=ELF_DYNAMIC_RELOCATION"
-    say "INSTALL_RGI_MODE=$rgi_mode INSTALL_CARD_MODE=${ALTS_INSTALL_CARD_MODE:-NO} native_preload=$rgi_preload reboot_required=YES"
+    say "INSTALL_RGI_MODE=CONFIG_INI INSTALL_CARD_MODE=CONFIG_INI native_preload=$rgi_preload reboot_required=YES"
     lock_release || return 1
     say "INSTALL=PASS reboot_required=YES"
 }

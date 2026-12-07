@@ -52,6 +52,7 @@
 #include "maneuver_command.h"
 #include "maneuver.h"
 #include "server.h"
+#include "rgi_card.h"
 #include "scene/scene.h"
 #include "lane_guidance.h"
 #include "lane_panel.h"
@@ -442,6 +443,9 @@ static void save_screenshot(int fb_w, int fb_h, const char *label) {
  * ================================================================ */
 
 int main(int argc, char **argv) {
+    rgi_pack_t pack={0};
+    rgi_pack_selected(&pack);
+    int window_w=pack.loaded?pack.width:WINDOW_W,window_h=pack.loaded?pack.height:WINDOW_H;
     int port=CR_TCP_PORT, arg;
     if (argc == 2 && !strcmp(argv[1], "--monotonic-seconds"))
         return rgi_supervisor_monotonic_seconds();
@@ -505,7 +509,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    if (platform_init(WINDOW_W, WINDOW_H) < 0) {
+    if (platform_init(window_w, window_h) < 0) {
         fprintf(stderr, "maneuver_render: platform init failed\n");
         cr_server_shutdown();
         return 1;
@@ -525,6 +529,31 @@ int main(int argc, char **argv) {
         cr_server_shutdown();
         return 1;
     }
+
+    if(!rgi_card_init(&pack)) {
+        int fallback_hidden=pack.hidden;
+        fprintf(stderr,"rgi: GL resource upload failed, using builtin renderer\n");
+        rgi_card_shutdown();
+        rgi_pack_free(&pack);
+        pack.hidden=fallback_hidden;
+        pack.rejected=1;
+        /* A glass pack may have chosen a different window size. Recreate the
+         * GL context at builtin geometry before announcing the fallback. */
+        render_shutdown();
+        platform_shutdown();
+        if(platform_init(WINDOW_W,WINDOW_H)<0) {
+            cr_server_shutdown();
+            return 1;
+        }
+        platform_get_framebuffer_size(&fb_w,&fb_h);
+        if(render_init(fb_w,fb_h)<0) {
+            platform_shutdown();
+            cr_server_shutdown();
+            return 1;
+        }
+        rgi_card_init(&pack);
+    }
+    {uint8_t layout[46];rgi_pack_layout(&pack,layout);cr_server_set_rgi_layout(layout);}
 
     /* Runtime has one colocated asset.  Keep one relative development/deploy
      * lookup and one explicit HU production fallback — no argv/CWD guessing. */
@@ -600,6 +629,7 @@ int main(int argc, char **argv) {
          * peer-closed latch, and let cr_server_poll() reconnect when Java is back. */
         if (cr_server_peer_closed()) {
             fprintf(stderr, "engine: peer closed — clearing, staying alive for reconnect\n");
+            rgi_card_clear((double)t_start.tv_sec+t_start.tv_nsec*1e-9,1);
             clear_maneuver();
             announced_first_frame = 0;
             cr_server_clear_frame_ready();
@@ -648,6 +678,11 @@ int main(int argc, char **argv) {
                 continue;
             }
             switch (cmd.cmd) {
+            case CMD_RGI_FIELDS:
+            case CMD_RGI_TEXT:
+            case CMD_DAYNIGHT:
+                if(rgi_card_receive(&cmd,progress_now))g_engine.dirty=1;
+                break;
             case CMD_MANEUVER: {
                 cr_decode_maneuver(&cmd, &pending_maneuver);
                 pending_flags = cr_merge_maneuver_flags(got_maneuver, pending_flags, cmd.flags);
@@ -707,6 +742,7 @@ int main(int argc, char **argv) {
                 progress_state=cr_progress_decode(cmd.flags,cmd.payload[2],progress_mode);
                 break;
             case CMD_CLEAR:
+                rgi_card_clear(progress_now,0);
                 /* CLEAR wins over an earlier MANEUVER drained in this same loop. */
                 got_maneuver = 0;
                 got_progress=0;
@@ -804,6 +840,7 @@ int main(int argc, char **argv) {
         }
 
         /* Render if needed */
+        if(rgi_card_tick(&g_engine.current,&g_lane_guidance,!g_cleared,progress_now))dirty=1;
         cr_rect_t panel_target;
         render_get_visible_area(NULL,&panel_target);
         watch_stage(WATCH_LANE_UPDATE);
@@ -844,11 +881,12 @@ int main(int argc, char **argv) {
             watch_stage(WATCH_BEGIN_FRAME);
             render_begin_frame();
             watch_stage(WATCH_SCENE_DRAW);
-            maneuver_draw(&g_engine.current, next_ptr);
+            int card_drawn=rgi_card_draw(&g_engine.current,&g_lane_guidance,progress_now);
+            if(!card_drawn)maneuver_draw(&g_engine.current, next_ptr);
             cr_rect_t panel_visible;
             render_get_visible_area(&panel_visible,NULL);
             watch_stage(WATCH_LANE_DRAW);
-            cr_lane_panel_draw(g_lane_panel,panel_visible,progress_now);
+            if(!card_drawn)cr_lane_panel_draw(g_lane_panel,panel_visible,progress_now);
             watch_stage(WATCH_IDLE);
             render_debug_grid();
             watch_stage(WATCH_END_FRAME);
@@ -1097,6 +1135,7 @@ int main(int argc, char **argv) {
     maneuver_set_scene_provider(NULL);
     cr_scene_destroy(g_engine.current_scene);cr_scene_destroy(g_engine.next_scene);
     cr_lane_panel_destroy(g_lane_panel);
+    rgi_card_shutdown();rgi_pack_free(&pack);
     render_shutdown();
     platform_shutdown();
     g_renderer_running = 0;

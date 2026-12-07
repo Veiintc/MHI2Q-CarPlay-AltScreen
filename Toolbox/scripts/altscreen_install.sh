@@ -3,8 +3,10 @@ ALTS_RESCUE_DISABLED=1; ALTS_RESCUE_RESTORE=0
 export ALTS_RESCUE_DISABLED ALTS_RESCUE_RESTORE
 PATH=${PATH:+$PATH:}/proc/boot:/armle/bin:/armle/scripts:/bin:/usr/bin:/usr/sbin:/sbin:/mnt/app/armle/bin:/mnt/app/armle/sbin:/mnt/app/armle/usr/bin:/mnt/app/armle/usr/sbin:/eso/bin:/eso/bin/apps
 export PATH
-# MMI-Cockpit-Carplay one-step INSTALL (GEM: INSTALL WITH NOTHING / RGI / CARD /
-# RGI CARD; ALTS_INSTALL_RGI_MODE and ALTS_INSTALL_CARD_MODE are NO|WITH).
+# MMI-Cockpit-Carplay one-step INSTALL (GEM: INSTALL).  V4.0: one install for
+# everything; config.ini on the SD card switches the phone card and RGI, and a
+# custom RGI pack always switches RGI on (applied at every boot by
+# stream_supervisor.sh).
 #
 #   1. check the package and firmware
 #   2. remove any previous installation (transactional RESTORE ORIGINAL)
@@ -17,16 +19,7 @@ export PATH
 # MMI-Cockpit-Carplay/logs/operations/install_*.log on the SD card.
 set -u
 
-ALTS_INSTALL_RGI_MODE=${ALTS_INSTALL_RGI_MODE:-WITH}
-ALTS_INSTALL_CARD_MODE=${ALTS_INSTALL_CARD_MODE:-NO}
-case "$ALTS_INSTALL_RGI_MODE/$ALTS_INSTALL_CARD_MODE" in
-    WITH/NO)   MODE_TEXT="AltScreen + RGI" ;;
-    NO/NO)     MODE_TEXT="AltScreen only (no RGI, no card)" ;;
-    NO/WITH)   MODE_TEXT="AltScreen + phone card" ;;
-    WITH/WITH) MODE_TEXT="AltScreen + RGI + phone card" ;;
-    *)    echo "RESULT: FAILED - invalid install mode '$ALTS_INSTALL_RGI_MODE/$ALTS_INSTALL_CARD_MODE'"; exit 2 ;;
-esac
-export ALTS_INSTALL_RGI_MODE ALTS_INSTALL_CARD_MODE
+MODE_TEXT="AltScreen (card and RGI per config.ini)"
 
 TESTING=${ALTSCREEN_CHAIN_TESTING:-0}
 ROOT=""
@@ -72,7 +65,7 @@ if [ -f "$SD_RW_HELPER" ]; then
     altscreen_sd_ensure_writable "$VOLUME" INSTALL_JOURNAL >/dev/null 2>&1 && SD_OK=1
 fi
 alts_ui_open_log "$VOLUME" install "$ROOT/tmp" || true
-alts_ui_log "INSTALL_MODE=$ALTS_INSTALL_RGI_MODE INSTALL_CARD_MODE=$ALTS_INSTALL_CARD_MODE volume=$VOLUME testing=$TESTING"
+alts_ui_log "INSTALL_MODE=CONFIG_INI volume=$VOLUME testing=$TESTING"
 
 SD="$VOLUME/MMI-Cockpit-Carplay"
 STEP_TOTAL=5
@@ -113,7 +106,7 @@ trap on_signal 1 2 15
 
 # Run the transactional RESTORE ORIGINAL; returns its exit status.
 run_restore() {
-    ALTS_OPLOG_CAPTURED=1 alts_ui_run /bin/sh "$SCRIPTS/stop_mmi_cockpit_carplay_test.sh"
+    ALTS_UPGRADE_RETAIN_BACKUP=1 ALTS_OPLOG_CAPTURED=1 alts_ui_run /bin/sh "$SCRIPTS/stop_mmi_cockpit_carplay_test.sh"
 }
 
 # Called when a later step failed after something was installed: put the head
@@ -273,6 +266,16 @@ alts_detect_previous "$ROOT" "$VOLUME"
 OLD=$ALTS_PREVIOUS
 
 if [ -n "$OLD" ]; then
+    # Save an independently verified recovery copy before withdrawing the old
+    # installation. Parameters: SD backup and fake/real in-car path. A failed
+    # mirror returns before run_restore, so the prior installation stays put.
+    if ! ( . "$SCRIPTS/altscreen_incar_backup.sh" &&
+           incar_mirror "$SD/backup" "$ROOT/mnt/boardbook/altscreenbackup" ); then
+        finish REFUSED 1 "Could not verify the in-car recovery backup." \
+            "The previous installation was not removed." \
+            "Keep this SD card and the operation log."
+    fi
+    alts_ui_log "UPGRADE_RECOVERY_BACKUP=VERIFIED before_old_version_removal=YES"
     alts_ui "      Previous version found - removing it first"
     if ! run_restore; then
         if alts_ui_log_has 'recovery_required=YES'; then
@@ -351,27 +354,58 @@ if [ -z "$problem" ]; then
     [ "${n:-0}" = 1 ] || problem="boot diagnostics block missing"
 fi
 if [ -z "$problem" ]; then
-    if [ "$ALTS_INSTALL_RGI_MODE" = WITH ]; then
-        grep -q 'libcarplay_rgi_meta.so' "$SI" 2>/dev/null || problem="RGI preload not set"
-        [ -n "$problem" ] || [ ! -e "$RUNTIME/state/rgi.disabled" ] || problem="RGI unexpectedly disabled"
-    else
-        grep -q 'libcarplay_rgi_meta.so' "$SI" 2>/dev/null || problem="cover art preload missing in NO RGI mode"
-        [ -n "$problem" ] || [ -f "$RUNTIME/state/rgi.disabled" ] || problem="RGI not disabled"
-    fi
-    if [ -z "$problem" ]; then
-        if [ "$ALTS_INSTALL_CARD_MODE" = WITH ]; then
-            [ -f "$RUNTIME/state/card.enabled" ] || problem="phone card not enabled"
-        else
-            [ ! -e "$RUNTIME/state/card.enabled" ] || problem="phone card unexpectedly enabled"
-        fi
-    fi
+    # The native library carries route text, cover art and RGI in every setup;
+    # whether RGI draws is decided at boot from config.ini / a custom RGI pack.
+    grep -q 'libcarplay_rgi_meta.so' "$SI" 2>/dev/null || problem="RGI preload not set"
 fi
 if [ -n "$problem" ]; then
     alts_ui_log "FINAL_VERIFY=FAIL reason=$problem"
     fail_and_restore "Final check failed: $problem."
 fi
-alts_ui_log "FINAL_VERIFY=PASS mode=$ALTS_INSTALL_RGI_MODE card=$ALTS_INSTALL_CARD_MODE"
+alts_ui_log "FINAL_VERIFY=PASS mode=CONFIG_INI"
 ok
+
+# V4.0: remove the scripts earlier releases shipped and this one retired (the
+# four per-mode INSTALL wrappers, the CARD LEFT/TOP/RIGHT scripts).  Copying a
+# new package onto the SD card and Update Toolbox only ever add files, so they
+# linger on the SD card and in the car's GEM script folder.  Exact names of
+# AltScreen-owned files only.  Best-effort: the GEM folder is not writable on
+# every AUG22 car, and nothing here can fail an INSTALL that already passed.
+RETIRED_SCRIPTS="install_mmi_cockpit_carplay_no_rgi.sh install_mmi_cockpit_carplay_with_rgi.sh install_mmi_cockpit_carplay_with_card.sh install_mmi_cockpit_carplay_with_rgi_card.sh cluster_card_layout.sh cluster_card_left.sh cluster_card_right.sh cluster_card_top.sh"
+retire_old_scripts() {
+    retired_sd=0; retired_gem=0; retired_left=""
+    for name in $RETIRED_SCRIPTS; do
+        [ -e "$SCRIPTS/$name" ] || continue
+        if rm -f "$SCRIPTS/$name" 2>/dev/null && [ ! -e "$SCRIPTS/$name" ]; then
+            retired_sd=$((retired_sd+1))
+        else
+            retired_left="$retired_left sd:$name"
+        fi
+    done
+    gem="$ROOT/eso/hmi/engdefs/scripts/mqb"
+    gem_found=""
+    for name in $RETIRED_SCRIPTS; do
+        [ -e "$gem/$name" ] && gem_found="$gem_found $name"
+    done
+    if [ -n "$gem_found" ]; then
+        gem_rw=0
+        # Same mount Update Toolbox opens to write the GEM folder.
+        if [ "$TESTING" = 1 ] || mount -uw /mnt/app 2>/dev/null; then gem_rw=1; fi
+        for name in $gem_found; do
+            if [ "$gem_rw" = 1 ] && rm -f "$gem/$name" 2>/dev/null && [ ! -e "$gem/$name" ]; then
+                retired_gem=$((retired_gem+1))
+            else
+                retired_left="$retired_left gem:$name"
+            fi
+        done
+        if [ "$TESTING" != 1 ] && [ "$gem_rw" = 1 ]; then
+            mount -ur /mnt/app 2>/dev/null || alts_ui_log "RETIRED_SCRIPTS=WARN stage=mount_ro_restore"
+        fi
+    fi
+    alts_ui_log "RETIRED_SCRIPTS=DONE sd_removed=$retired_sd gem_removed=$retired_gem left=${retired_left:-none}"
+    return 0
+}
+retire_old_scripts || true
 
 trap - 1 2 15
 finish SUCCESS 0 \

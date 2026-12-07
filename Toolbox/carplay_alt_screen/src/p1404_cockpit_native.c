@@ -27,6 +27,7 @@
 #include "p1404_control_fence.h"
 #include "private111_direct_tap.h"
 #include "p1404_stream_recovery.h"
+#include "alt_config.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -153,6 +154,8 @@ struct native_slot {
     int view_area_applied;    /* last acknowledged index, -1=unknown */
     int view_area_frame_baseline_valid;
     int view_area_frame_pending;
+    int view_area_kick_state; /* 0=needed, 1=other-index inflight, 2=acknowledged */
+    int view_area_sent_index; /* actual request index, including initial kick */
     /* Phone maneuver card: 0=map only, 1/2/3=card left/top/right, -1=unknown. */
     int phone_card_mode_target;
     int phone_card_mode_applied;   /* last showUI ACK */
@@ -161,6 +164,8 @@ struct native_slot {
     uint32_t ui_inflight_seq;      /* fences a late ACK of an older showUI */
     int ui_refresh_pending;        /* suggestUI changed the phone's offer */
     unsigned suggested_ui_mask;
+    struct alt_hmi_snapshot hmi_layout;
+    int hmi_layout_valid;
 };
 
 #define NATIVE_CARD_SWITCH_QUIET_US 100000u
@@ -181,14 +186,64 @@ static int native_phone_card_refresh_due_locked(const struct native_slot *slot,
            (uint32_t)(now_us - slot->phone_card_changed_us) >= NATIVE_CARD_SWITCH_QUIET_US;
 }
 
+/* Invalidate an old phone layout while holding native_lock. Parameters: slot,
+ * force_kick requests an opposite-index round trip even for an unchanged view.
+ * Returns nothing; fences old ACK/frame state without changing stream identity. */
+static void native_view_area_invalidate_locked(struct native_slot *slot, int force_kick) {
+    slot->view_area_applied = -1;
+    slot->view_area_event_state = 0;
+    slot->view_area_event_at = 0;
+    slot->view_area_ack_at = 0;
+    slot->view_area_inflight_seq = 0;
+    slot->view_area_acked_seq = 0;
+    slot->view_area_frame_pending = 0;
+    slot->view_area_frame_baseline_valid = 0;
+    slot->view_area_remote_failures = 0;
+    if (force_kick || slot->view_area_kick_state == 1)
+        slot->view_area_kick_state = 0;
+}
+
+/* Commit a complete, supported HMI layout under native_lock. Parameters: slot,
+ * snapshot and its resolved target. Returns 1 if target or geometry changed.
+ * Equal FULL/SMALL indices do not imply equal Classic/Sport layout state. */
+static int native_hmi_layout_retarget_locked(struct native_slot *slot,
+                                             const struct alt_hmi_snapshot *snapshot,
+                                             int target) {
+    int target_changed, geometry_changed;
+    if (!snapshot || (target != 0 && target != 1)) return 0;
+    target_changed = slot->view_area_target != target;
+    geometry_changed = slot->hmi_layout_valid &&
+        (strcmp(slot->hmi_layout.layout, snapshot->layout) ||
+         slot->hmi_layout.small_dx != snapshot->small_dx ||
+         slot->hmi_layout.small_dy != snapshot->small_dy);
+    slot->hmi_layout = *snapshot;
+    slot->hmi_layout_valid = 1;
+    if (!target_changed && !geometry_changed) return 0;
+    native_view_area_invalidate_locked(slot, geometry_changed && !target_changed);
+    slot->view_area_target = target;
+    return 1;
+}
+
+/* Accept a matching showUI reply under native_lock. Parameters: slot and card
+ * mode (0..3). Returns nothing. Even the same mode can recreate the phone's UI
+ * after suggestUI/route start, so its safe area always needs a fresh handshake. */
 static void native_phone_card_accept_locked(struct native_slot *slot, int mode) {
     if (mode < 0 || mode > 3) return;
-    if (slot->phone_card_mode_applied != mode) {
-        /* Switching /instrumentcluster <-> /map may reset the phone's
-         * viewArea. Reassert the desired index after the acknowledged switch. */
-        slot->view_area_applied = -1;
-    }
+    native_view_area_invalidate_locked(slot, 1);
     slot->phone_card_mode_applied = mode;
+}
+
+/* Choose one viewArea request under native_lock. Parameter: pending slot.
+ * Returns the index to send; the initial/recreated UI gets a bounded kick
+ * through the other index before the final target can be considered settled. */
+static int native_view_area_next_index_locked(struct native_slot *slot) {
+    int index = slot->view_area_target;
+    if (slot->view_area_applied == index && slot->view_area_kick_state < 2) {
+        index = 1 - index;
+        slot->view_area_kick_state = 1;
+    }
+    slot->view_area_sent_index = index;
+    return index;
 }
 
 struct native_thread_job {
@@ -692,51 +747,13 @@ static int request_route_action(struct native_slot *slot, int action,
 
 static int native_measured_view_area_canvas(uint32_t width,
                                              uint32_t height) {
-    return width == 1440u &&
-           (height == 542u || height == 540u || height == 455u);
-}
-
-static int native_read_view_area_target(void) {
-    FILE *f;
-    char line[192];
-    char layout[128];
-    int target = -1;
-    int have_layout = 0;
-
-    layout[0] = 0;
-    f = fopen("/tmp/mmi-mirror-hmi.state", "r");
-    if (!f) return -1;
-
-    while (fgets(line, sizeof(line), f)) {
-        if (!strncmp(line, "view=FULL", 9u)) {
-            target = 0;
-        } else if (!strncmp(line, "view=SMALL", 10u)) {
-            target = 1;
-        } else if (!strncmp(line, "layout_name=", 12u)) {
-            size_t n;
-            strncpy(layout, line + 12u, sizeof(layout) - 1u);
-            layout[sizeof(layout) - 1u] = 0;
-            n = strlen(layout);
-            while (n && (layout[n - 1u] == '\n' ||
-                         layout[n - 1u] == '\r' ||
-                         layout[n - 1u] == ' ' ||
-                         layout[n - 1u] == '\t'))
-                layout[--n] = 0;
-            have_layout = 1;
-        }
-    }
-    fclose(f);
-
-    /*
-     * /info predeclares two viewAreas on measured B9/Q7 canvases.
-     * Q7 log evidence has the same FULL 370/700 and SMALL 490/460 bounds.
-     * Never send index 1 merely because a stale/foreign HMI state says SMALL:
-     * on an unknown layout the display may have advertised only one viewArea.
-     */
-    if (!have_layout || (!strstr(layout, "LayoutMIB2HighB9") &&
-                         !strstr(layout, "LayoutMIB2HighQ7")))
-        return -1;
-    return target;
+    uint32_t canvas_w, canvas_h;
+    if (g_target_width != 1440u ||
+        (g_target_height != 542u && g_target_height != 540u && g_target_height != 455u))
+        return 0;
+    (void)alt_airplay_canvas_for_display(g_target_width, g_target_height,
+                                        &canvas_w, &canvas_h);
+    return width == canvas_w && height == canvas_h;
 }
 
 /*
@@ -1108,6 +1125,57 @@ static void native_view_area_capture_frame_baseline(
         progress_ok ? progress.frame_count : 0u);
 }
 
+/* Publish the phone layout barrier for the mirror's placement veil.
+ * Parameters identify the live receiver/stream generation. Returns none.
+ * Slot metadata is copied under its lock; tap reads and file I/O occur outside.
+ * A settled token records a frame that the consumer must have reached. */
+static void native_publish_layout_token(void *receiver, void *stream, uint32_t generation) {
+    static volatile int publishing;
+    static char last_key[128];
+    struct native_slot *slot;
+    struct p111_frame_progress_snapshot progress;
+    char key[128], payload[256];
+    int managed = 0, view = -1, settled = 0, n;
+    uint32_t epoch = 0;
+    const char *path;
+    FILE *f;
+    native_lock();
+    slot = find_stream_locked(receiver, stream);
+    if (slot && slot->generation == generation) {
+        managed = native_measured_view_area_canvas(slot->config_width, slot->config_height);
+        epoch = slot->view_area_acked_seq;
+        view = slot->view_area_applied;
+        settled = slot->view_area_event_state == 2 && !slot->view_area_frame_pending &&
+                  view == slot->view_area_target && slot->view_area_kick_state == 2 &&
+                  slot->ui_event_state == 2 &&
+                  !slot->ui_refresh_pending;
+    }
+    native_unlock();
+    memset(&progress, 0, sizeof(progress));
+    if (!p111_frame_tap_get_progress(stream, &progress) || !progress.active) return;
+    n = snprintf(key, sizeof(key), "%u:%u:%u:%d:%d:%d", (unsigned)getpid(),
+                 progress.generation, epoch, managed, view, settled);
+    if (n < 0 || (size_t)n >= sizeof(key)) return;
+    if (__sync_lock_test_and_set(&publishing, 1)) return;
+    if (strcmp(key, last_key)) {
+        n = snprintf(payload, sizeof(payload),
+                     "pid=%u\ngeneration=%u\nepoch=%u\nmanaged=%d\nview=%d\nsettled=%d\nframe_count=%u\neof=1\n",
+                     (unsigned)getpid(), progress.generation, epoch, managed,
+                     view, settled, progress.frame_count);
+        path = getenv("ALT111_LAYOUT_TOKEN_FILE");
+        if (!path || !*path) path = "/tmp/altscreen-layout.state";
+        if (n > 0 && (size_t)n < sizeof(payload)) {
+            f = fopen(path, "w");
+            if (f) {
+                int ok = fwrite(payload, 1, (size_t)n, f) == (size_t)n;
+                ok = fclose(f) == 0 && ok;
+                if (ok) memcpy(last_key, key, strlen(key) + 1u);
+            }
+        }
+    }
+    __sync_lock_release(&publishing);
+}
+
 static void native_check_view_area_fresh_frame(
         void *receiver, void *stream, uint32_t generation) {
     struct p111_frame_progress_snapshot progress;
@@ -1208,6 +1276,9 @@ static void native_check_view_area_fresh_frame(
             slot->view_area_acked_seq == request_seq) {
             slot->view_area_frame_pending = 0;
             timed_out = 1;
+            /* Keep the layout token unsettled; phone-card refresh may use its
+             * explicit failure fallback, but an ACK alone is not new pixels. */
+            slot->view_area_event_state = 3;
         }
         native_unlock();
         if (timed_out) {
@@ -1389,6 +1460,8 @@ static void *native_monitor_worker(void *arg) {
     int visible, pending, live, route_ready, event_kind, send_rc, tap_resumed;
     int desired_view_area = -1, view_area_send_index, zoom_gate, cluster_owned;
     int desired_phone_card_mode = 0, phone_card_send_mode = -1;
+    struct alt_hmi_snapshot hmi_layout;
+    int hmi_layout_valid = 0;
     int wheel_generation_current;
     uint32_t view_area_command_seq = 0;
     uint32_t view_area_send_seq = 0;
@@ -1479,8 +1552,8 @@ static void *native_monitor_worker(void *arg) {
         if (!view_area_last_poll_at ||
             (uint32_t)(wheel_now - view_area_last_poll_at) >=
                 ALT111_VIEW_AREA_POLL_US) {
-            desired_view_area = native_read_view_area_target();
-            desired_phone_card_mode = alt_phone_card_mode();
+            hmi_layout_valid = alt_airplay_hmi_snapshot_targets(
+                &hmi_layout, &desired_view_area, &desired_phone_card_mode);
             consumer_req_valid =
                 native_read_consumer_keyframe_request(&consumer_req);
             view_area_last_poll_at = wheel_now;
@@ -1577,25 +1650,17 @@ static void *native_monitor_worker(void *arg) {
 
         /* Nothing is asked of the phone before the OEM cluster map is up. */
         if (live && alt_oem_map_startup_ready()) {
-            if (desired_view_area == 0 || desired_view_area == 1) {
-                if (slot->view_area_target != desired_view_area) {
-                    altscreen_log("PHASE=ALT111_VIEWAREA_TARGET receiver=%p stream=%p generation=%u old=%d new=%d source=/tmp/mmi-mirror-hmi.state gate=LayoutMIB2HighB9OrQ7 config=%ux%u canvas_gate=%d",
-                                  receiver, stream, generation,
-                                  slot->view_area_target, desired_view_area,
+            if (hmi_layout_valid) {
+                int previous_target = slot->view_area_target;
+                if (native_hmi_layout_retarget_locked(slot, &hmi_layout, desired_view_area))
+                    altscreen_log("PHASE=ALT111_VIEWAREA_TARGET receiver=%p stream=%p generation=%u old=%d new=%d layout=%s small_dx=%d small_dy=%d kick=%d source=complete_hmi_snapshot gate=LayoutMIB2HighB9OrQ7 config=%ux%u canvas_gate=%d",
+                                  receiver, stream, generation, previous_target,
+                                  desired_view_area, hmi_layout.layout,
+                                  hmi_layout.small_dx, hmi_layout.small_dy,
+                                  slot->view_area_kick_state,
                                   slot->config_width, slot->config_height,
-                                  native_measured_view_area_canvas(
-                                      slot->config_width,
-                                      slot->config_height));
-                    slot->view_area_remote_failures = 0;
-                    slot->view_area_event_at = 0;
-                    slot->view_area_target = desired_view_area;
-                    slot->view_area_applied = -1;
-                    slot->view_area_event_state = 0;
-                    slot->view_area_inflight_seq = 0;
-                    slot->view_area_acked_seq = 0;
-                    slot->view_area_frame_pending = 0;
-                    slot->view_area_frame_baseline_valid = 0;
-                }
+                                  native_measured_view_area_canvas(slot->config_width,
+                                                                  slot->config_height));
             }
 
             /* Card mode changed (FULL<->SMALL, CARD LEFT/TOP/RIGHT) or the
@@ -1607,7 +1672,12 @@ static void *native_monitor_worker(void *arg) {
                  now > slot->phone_card_retry_at + NATIVE_EVENT_RETRY_SECONDS) &&
                 slot->keyframe_event_state != 1 &&
                 slot->view_area_event_state != 1 &&
-                !slot->view_area_frame_pending) {
+                !slot->view_area_frame_pending &&
+                (!native_measured_view_area_canvas(slot->config_width,slot->config_height) ||
+                 slot->view_area_target<0 || slot->view_area_event_state==3 ||
+                 (slot->view_area_event_state==2 &&
+                  slot->view_area_applied==slot->view_area_target &&
+                  slot->view_area_kick_state==2))) {
                 slot->ui_refresh_pending = 0;
                 slot->ui_event_state = 0;
                 slot->keyframe_event_state = 0;
@@ -1644,7 +1714,8 @@ static void *native_monitor_worker(void *arg) {
                            slot->config_width, slot->config_height) &&
                        (slot->view_area_target == 0 ||
                         slot->view_area_target == 1) &&
-                       slot->view_area_applied != slot->view_area_target &&
+                       (slot->view_area_applied != slot->view_area_target || slot->view_area_kick_state<2) &&
+                       !slot->view_area_frame_pending &&
                        slot->view_area_event_state != 1 &&
                        slot->view_area_event_state != 3 &&
                        (!slot->view_area_event_at ||
@@ -1656,7 +1727,7 @@ static void *native_monitor_worker(void *arg) {
                 slot->view_area_inflight_seq = view_area_command_seq;
                 slot->view_area_frame_pending = 0;
                 slot->view_area_frame_baseline_valid = 0;
-                view_area_send_index = slot->view_area_target;
+                view_area_send_index = native_view_area_next_index_locked(slot);
                 view_area_send_seq = view_area_command_seq;
                 event_kind = ALT111_EVENT_UPDATE_VIEW_AREA;
             }
@@ -1704,6 +1775,7 @@ static void *native_monitor_worker(void *arg) {
         }
 
         native_check_view_area_fresh_frame(receiver, stream, generation);
+        native_publish_layout_token(receiver, stream, generation);
         native_check_stream_recovery(receiver, stream, generation,
             state_generation, wheel_now, cluster_owned);
 
@@ -2248,10 +2320,18 @@ void p1404_cockpit_native_view_area_result(void *receiver, void *stream,
     int applied = 0;
     int stale = 0, retry = 0;
 
+    /* Capture after the reply, outside native_lock: a pre-request frame must
+     * not satisfy the post-ACK presentation gate. The producer has its own
+     * tap lock, so taking its snapshot while holding native_lock would invert
+     * the monitor's lock order. */
+    struct p111_frame_progress_snapshot ack_progress;
+    int ack_progress_ok = accepted && p111_frame_tap_get_progress(stream, &ack_progress) &&
+                          ack_progress.active;
+
     native_lock();
     slot = find_stream_locked(receiver, stream);
     if (slot && slot->generation == generation &&
-        slot->view_area_target == view_area_index &&
+        slot->view_area_sent_index == view_area_index &&
         slot->view_area_event_state == 1 &&
         slot->view_area_inflight_seq == event_seq) {
         if (accepted) {
@@ -2261,6 +2341,12 @@ void p1404_cockpit_native_view_area_result(void *receiver, void *stream,
             slot->view_area_acked_seq = event_seq;
             slot->view_area_ack_at = result_now;
             slot->view_area_frame_pending = 1;
+            slot->view_area_frame_baseline_valid = ack_progress_ok;
+            if (ack_progress_ok) {
+                slot->view_area_frame_generation = ack_progress.generation;
+                slot->view_area_frame_count = ack_progress.frame_count;
+            }
+            if(slot->view_area_kick_state==1)slot->view_area_kick_state=2;
         } else {
             if (response_received) ++slot->view_area_remote_failures;
             slot->view_area_event_state = slot->view_area_remote_failures >= NATIVE_EVENT_REMOTE_FAILURES ? 3 : 0;
@@ -2897,6 +2983,8 @@ int p1404_hook_cscreen_config(void *self, const struct p1404_screen_config *conf
     }
     if (rewritten) {
         (void)p1404_cockpit_native_get_geometry(&target_width, &target_height);
+        (void)alt_airplay_canvas_for_display(target_width, target_height,
+                                            &target_width, &target_height);
         geometry_match = native_config.source_width == target_width &&
                          native_config.source_height == target_height;
         altscreen_log("PHASE=NATIVE_111_CONFIG_RETURN receiver=%p stream=%p renderer=%p rc=%d input=%ux%u_source_%ux%u output=%ux%u_source_%ux%u target=%ux%u geometry_match=%d displayable=58 format=%u usage=0x%x scaling=0 fixed_geometry=0 dm_managed=%d",

@@ -26,6 +26,15 @@ void altscreen_oem_map_ready(int ready);
 /* Phone maneuver card (INSTALL WITH CARD): 0 = map only, 1/2/3 = card
  * left/top/right. Only the FULL view of a known B9/Q7 layout shows the card. */
 int alt_phone_card_mode(void);
+/* Resolve both targets from one complete HMI transaction. Parameters: optional
+ * view/card outputs. Returns nothing; unknown state yields -1/0 respectively. */
+void alt_airplay_hmi_targets(int *view, int *card);
+/* Read layout identity and targets in one transaction. Parameters: optional
+ * snapshot/view/card outputs. Returns 1 for a complete snapshot, otherwise 0;
+ * snapshot stays untouched and targets fall back to -1/0 on failure. */
+struct alt_hmi_snapshot;
+int alt_airplay_hmi_snapshot_targets(struct alt_hmi_snapshot *snapshot,
+                                     int *view, int *card);
 int alt_request_cluster_after_main(void *receiver);
 void *alt_build_cluster_display(void);
 void *alt_info_add_cluster_display(void *container);
@@ -34,6 +43,10 @@ void *alt_advertise_features(void *value);
  * 1440x542 B9 bootstrap canvas before Screen display-1 is queryable.  The
  * private renderer still requires a live runtime geometry match. */
 int alt_airplay_negotiation_geometry_ready(void);
+/* Scale physical width/height to the phone canvas via session configuration.
+ * Optional out pointers receive dimensions; returns 0/1/2/3 as alt_config_canvas. */
+int alt_airplay_canvas_for_display(uint32_t width, uint32_t height,
+                                  uint32_t *out_width, uint32_t *out_height);
 int alt_airplay_validate_runtime_geometry(uint32_t width, uint32_t height);
 void alt_note_control_command(void *session, void *cmd_name, void *arg);
 void alt_note_stream_instance(void *stream, int created);
