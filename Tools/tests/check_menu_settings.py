@@ -81,7 +81,15 @@ def main():
         assert 'position=top' in (work/'state/card.conf').read_text()
         assert 'fps=25' in (work/'state/screen.conf').read_text()
         assert config.read_bytes() == original
+        for layout in ('classic_big', 'classic_small', 'sport_big', 'sport_small'):
+            for axis, value in (('dx', '-100'), ('dy', '95')):
+                key = f'rgi.layout.{layout}.{axis}'
+                run('menu-set', key, value)
+                assert f'{key}={value}' in (work/'menu.ini').read_text().splitlines()
         saved = (work/'menu.ini').read_bytes()
+        for value in ('-105', '6', '105', '05', '5.0'):
+            run('menu-set', 'rgi.layout.classic_big.dx', value, success=False)
+        run('menu-set', 'rgi.layout.unknown.dx', '5', success=False)
         run('menu-set', 'screen.fps', '$(touch /tmp/should-not-exist)', success=False)
         run('menu-set', '../../escape', 'true', success=False)
         run('menu-set', 'touchpad.touchpoint', 'invalid', success=False)

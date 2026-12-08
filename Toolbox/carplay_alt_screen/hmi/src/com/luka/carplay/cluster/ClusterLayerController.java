@@ -16,7 +16,7 @@
  * and VC FctID54 selects the KDK stage. The requested View mode never reveals a layer.
  * The arrow fades with the VC's own 200 ms linear KDK animation instead of popping: FctID44
  * withdraws visibility at 30 % of the VC fade-out (the remaining 140 ms is ours) and returns it
- * just before the VC reopens the KDK.  A visible arrow is never moved; it is hidden first.
+ * just before the VC reopens the KDK. Layout changes hide the arrow before moving it.
  * Q7: the cluster may never send FctID44 for a CarPlay route.  Like stock's Q7-FPK fallback
  * (ClusterKDKHandlerImpl: "did not get request from Kombi in time... setting expected KDK
  * visibility"), the arrow is shown when no FctID44 has arrived 1.5 s after guidance began.
@@ -33,6 +33,7 @@
 package com.luka.carplay.cluster;
 
 import com.luka.carplay.core.ScreenModule;
+import com.luka.carplay.settings.RgiLayoutSettings;
 
 import com.luka.carplay.framework.Log;
 import de.audi.tghu.fwhmi.IDisplayManagerKombiControl;
@@ -324,6 +325,7 @@ private static void applyNow(IDisplayManagerKombiControl var0, int var1, Geometr
       boolean var5;
       boolean var9;
       boolean var10;
+      boolean customPack;
       int var11;
       int var12;
       int var13;
@@ -337,7 +339,8 @@ private static void applyNow(IDisplayManagerKombiControl var0, int var1, Geometr
          var15 = glassX;
          var16 = glassY;
          var5 = var6 && haveVcStage ? vcPopup : lastStockPopup;
-         var10 = var8 && !var5 && !packActiveLocked();
+         customPack = packActiveLocked();
+         var10 = var8 && !var5 && !customPack;
          var9 = haveVcVisibility;
          var11 = kdkIndependent ? 100 : (haveVcVisibility ? (vcVisible ? 100 : 0) : (var3 ? var4 : 0));
       }
@@ -421,6 +424,13 @@ private static void applyNow(IDisplayManagerKombiControl var0, int var1, Geometr
             maneuverOpacity = 0;
          }
 
+         // Keep the KDK source viewport and move only the custom card's destination.
+         if (customPack) {
+            int offset = rgiLayoutOffsetIndex(var8);
+            int[] offsets = RgiLayoutSettings.offsets();
+            var24 += offsets[offset];
+            var25 += offsets[offset + 1];
+         }
          var0.setCropping(98, var1, var20, var21, var22, var23, var24, var25, var22, var23);
          lastCrop = var26;
          if (var10) {
@@ -759,6 +769,7 @@ public static void setRendererPackStatus(int var0) {
       }
 
       if (var1) {
+         if (var0 == 2) RgiLayoutSettings.refresh();
          Log.w(
             "ClusterLayers",
             "renderer RGI pack "
@@ -804,12 +815,17 @@ private static String packStatusName(int var0) {
    }
 
 
+    private static int rgiLayoutOffsetIndex(boolean sport) {
+        return (sport ? 4 : 0) + (ScreenModule.isSmallScreenViewArea() ? 2 : 0);
+    }
+
     /** V4.1 reconstructed applyGlass behavior.
      * Parameters: IDisplayManagerKombiControl,int,boolean,int,int,int[],int[],int[],long. Returns: as declared; void methods update module state.
      */
 private static void applyGlass(IDisplayManagerKombiControl var0, int var1, boolean var2, int var3, int var4, int[] var5, int[] var6, int[] var7, long var8) {
-      boolean var10 = !ScreenModule.isSmallScreenViewArea();
-      int var11 = (var2 ? 2 : 0) + (var10 ? 0 : 1);
+      int offset = rgiLayoutOffsetIndex(var2);
+      int var11 = offset / 2;
+      boolean var10 = (var11 & 1) == 0;
       boolean var12 = (var5[var11] & 1) != 0 && (var5[var11] & 2) == 0;
       String var13 = "glass " + var6[var11] + "," + var7[var11] + " " + var3 + "x" + var4 + "/" + var1 + (var12 ? "" : " hidden");
       if (!var13.equals(lastCrop)) {
@@ -827,7 +843,11 @@ private static void applyGlass(IDisplayManagerKombiControl var0, int var1, boole
       }
 
       if (var12) {
-         var0.setCropping(98, var1, 0, 0, var3, var4, var6[var11], var7[var11], var3, var4);
+         // The manifest geometry above still controls layout-change fades.
+         // Shifting the active card keeps its existing opacity on screen.
+         int[] offsets = RgiLayoutSettings.offsets();
+         var0.setCropping(98, var1, 0, 0, var3, var4,
+             var6[var11] + offsets[offset], var7[var11] + offsets[offset + 1], var3, var4);
       }
 
       lastCrop = var13;

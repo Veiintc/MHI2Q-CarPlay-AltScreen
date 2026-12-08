@@ -1,6 +1,8 @@
 package com.luka.carplay.settings;
 
 import com.luka.carplay.cluster.ClusterStateController;
+import com.luka.carplay.cluster.ClusterLayerController;
+import de.audi.tghu.fwhmi.IDisplayManagerKombiControl;
 import com.luka.carplay.routeguidance.BAPBridge;
 import com.luka.carplay.routeguidance.ManeuverDistancePolicy;
 import com.luka.carplay.routeguidance.ManeuverMapper;
@@ -117,6 +119,14 @@ public final class CarPlaySettingsTest {
                     "CarPlay Settings return event " + event + " does not go to OEM Settings");
             }
         }
+        int navigationState = 1100183 + CarPlaySettingsSmm.NAVIGATION_GROUP;
+        State navigation = smm.getState(navigationState);
+        int positionState = smm.getTransition(navigation.getOutgoingTransition(CarPlaySettingsSmm.RGI_POSITION)).getTargetState(0);
+        State position = smm.getState(positionState);
+        check(position.getScreenID() == CarPlaySettingsSmm.RGI_POSITION, "missing custom RGI position page");
+        for (int event : new int[]{SMEventSystem.HK_RETURN, SMEventSystem.JS_FASTBACK, 2})
+            check(smm.getTransition(position.getOutgoingTransition(event)).getTargetState(0) == navigationState,
+                "RGI positioning must return to navigation settings");
         int[] now = ((int[][])field(AbstractSMM.class, "stateTriggerEventList").get(smm))[128];
         for (int i = 0; i < originalRoot.length; i++) check(now[i] == originalRoot[i], "OEM event changed");
         CarPlaySettingsSmm wrong = machine();
@@ -140,8 +150,8 @@ public final class CarPlaySettingsTest {
         for (int i = 0; i < fonts.length; i++) fonts[i] = new IWrappedFont[0];
         field(Class.forName("de.audi.tghu.settings.hmi.evohigh.FontFactory"), "fontArrays").set(null, fonts);
         CarPlaySettingsUi.Bank bank = new CarPlaySettingsUi.Bank();
-        check(bank.getAllModelIds().length == 136 + (cursor ? 20 : 19), "unexpected OEM or custom model count");
-        for (int i = 900; i < 920; i++) invoke(bank, "createModel", new Class[]{int.class}, new Object[]{i});
+        check(bank.getAllModelIds().length == 136 + (cursor ? 28 : 27), "unexpected OEM or custom model count");
+        for (int i = 900; i < 928; i++) invoke(bank, "createModel", new Class[]{int.class}, new Object[]{i});
         ChoiceModel fps = (ChoiceModel)bank.getModel(0, 1100906);
         check(fps != null && fps.getValue() == 3, "fps default mismatch");
         if (cursor) {
@@ -170,8 +180,9 @@ public final class CarPlaySettingsTest {
         CarPlaySettingsUi.Factory factory = new CarPlaySettingsUi.Factory(fw);
         de.esolutions.hmi.widgets.audi.base.AbstractWidget.setFrameworkAccess(fw);
         int[][] modelIds = {{1100909}, cursor ? new int[]{1100905, 1100910, 1100911} : new int[]{1100905, 1100911},
-            {1100900, 1100901, 1100902, 1100903, 1100904, 1100912, 1100913}, {1100906, 1100907, 1100908}, {1100917, 1100918, 1100919}, {1100914, 1100915, 1100916}};
-        String[] titles = {"CarPlay 设置", "按键与触摸板", "导航与转向提示", "第二屏显示", "系统操作", "无线设置"};
+            {1100900, 1100901, 1100902, 1100903, 1100904, 1100912, 1100913}, {1100906, 1100907, 1100908}, {1100917, 1100918, 1100919}, {1100914, 1100915, 1100916},
+            {1100920, 1100921, 1100922, 1100923, 1100924, 1100925, 1100926, 1100927}};
+        String[] titles = {"CarPlay 设置", "按键与触摸板", "导航与转向提示", "第二屏显示", "系统操作", "无线设置", "自定义 RGI 卡片位置"};
         java.util.Set<String> hints = new java.util.HashSet<String>();
         for (int page = 0; page < titles.length; page++) {
             ScreenWidgetEVO screen = new ScreenWidgetEVO(1100004);
@@ -184,8 +195,8 @@ public final class CarPlaySettingsTest {
             int id = CarPlaySettingsSmm.SCREEN + page;
             invoke(factory, "buildPage", new Class[]{de.esolutions.hmi.widgets.audi.base.AbstractScreenWidget.class, int.class, int.class},
                 new Object[]{screen, 0, id});
-            int submenus = page == 0 ? titles.length - 1 : 0;
-            check(screen.getID() == id && menu.getChildrenSize() == submenus + modelIds[page].length + (page == 2 ? 1 : 0), "wrong Settings rows");
+            int submenus = page == 0 ? CarPlaySettingsSmm.GROUP_COUNT : 0;
+            check(screen.getID() == id && menu.getChildrenSize() == submenus + modelIds[page].length + (page == 2 ? 2 : 0), "wrong Settings rows");
             check(titles[page].equals(factory.getText(label.getTextIds()[0])), "incorrect page title");
             for (int i = 0; i < submenus; i++) {
                 MenuItemController sub = (MenuItemController)menu.getChild(i);
@@ -193,6 +204,10 @@ public final class CarPlaySettingsTest {
                 check(titles[i + 1].equals(factory.getText(sub.getLabelId())), "wrong submenu title");
             }
             if (page == 2) {
+                MenuItemController position = (MenuItemController)menu.getChild(menu.getChildrenSize() - 2);
+                check(position.getEvent() == CarPlaySettingsSmm.RGI_POSITION
+                    && titles[6].equals(factory.getText(position.getLabelId()))
+                    && position.getInfolineTextDisabled().contains("自定义 RGI 卡包"), "custom card position entry missing");
                 MenuItemController cards = (MenuItemController)menu.getChild(menu.getChildrenSize() - 1);
                 check("导航时自动隐藏地图卡片".equals(factory.getText(cards.getLabelId()))
                     && cards.getInfolineTextDisabled().contains("接收器"), "missing map card availability hint");
@@ -205,8 +220,17 @@ public final class CarPlaySettingsTest {
                 for (int textId : item.getTextIds())
                     check(textId / 100000 == 11 && factory.getText(textId) != null, "missing Settings choice label");
                 String hint = factory.getText(item.getInfolineTextIdEnabled());
-                check(hint != null && hints.add(hint), "missing or duplicated hint for " + modelId);
-                if (modelId == 1100910) {
+                check(hint != null && (page == 6 || hints.add(hint)), "missing or duplicated hint for " + modelId);
+                if (page == 6) {
+                    String[] layoutLabels = {"经典大地图", "经典小地图", "运动大地图", "运动小地图"};
+                    check((layoutLabels[i / 2] + (i % 2 == 0 ? " X" : " Y")).equals(factory.getText(item.getLabelId())),
+                        "wrong layout or axis label at " + modelId);
+                    int[] choices = item.getTextIds();
+                    check(choices.length == 41 && "-100 px".equals(factory.getText(choices[0]))
+                        && "0（默认位置）".equals(factory.getText(choices[20])) && "100 px".equals(factory.getText(choices[40])),
+                        "invalid RGI offset range or labels");
+                    check(hint.contains("立即生效"), "wrong RGI offset timing");
+                } else if (modelId == 1100910) {
                     int[] choices = item.getTextIds();
                     check(choices.length == 3 && "关闭".equals(factory.getText(choices[0]))
                         && "滑动".equals(factory.getText(choices[1])) && "圆点".equals(factory.getText(choices[2])),
@@ -231,7 +255,7 @@ public final class CarPlaySettingsTest {
                     if (modelId >= 1100917)
                         check("取消".equals(factory.getText(item.getTextIds()[0])), "system action needs confirmation");
                 } else if (modelId == 1100909) {
-                    check(hint.contains("实体按键立即生效") && hint.contains("重启 MMI")
+                    check(hint.contains("实体按键和卡片位置立即生效") && hint.contains("重启 MMI")
                         && (hint.contains("触摸板重连") == cursor), "missing reset timing");
                 } else check(hint.contains("重启 MMI"), "boot-resolved option has wrong timing");
             }
@@ -378,9 +402,85 @@ public final class CarPlaySettingsTest {
         check(descriptor[0] == ManeuverMapper.FOLLOW_STREET && !renderer.getBoolean(bridge), "returning to follow road with missing distance must clear stale real turn");
     }
 
+    private static void rgiPlacement(File directory) throws Exception {
+        File config = new File(directory, "config.ini"), menu = new File(directory, "menu.ini");
+        try (FileOutputStream file = new FileOutputStream(config)) {
+            file.write("[rgi.layout.classic_big]\ndx=10\ndy=15\n[rgi.layout.sport_small]\ndy=17\n".getBytes("US-ASCII"));
+        }
+        try (FileOutputStream file = new FileOutputStream(menu)) {
+            file.write(("rgi.layout.classic_big.dx=20\nrgi.layout.classic_small.dy=-25\n"
+                + "rgi.layout.sport_big.dx=100\nrgi.layout.sport_small.dx=-100\n").getBytes("US-ASCII"));
+        }
+        int[] offsets = RgiLayoutSettings.read(directory);
+        check(java.util.Arrays.equals(offsets, new int[]{20, 15, 0, -25, 100, 0, -100, 0}), "incorrect RGI coordinate precedence or validation");
+        Field snapshot = field(RgiLayoutSettings.class, "offsets");
+        snapshot.set(null, offsets);
+        int[] placement = new int[8], hidden = {0};
+        IDisplayManagerKombiControl dm = (IDisplayManagerKombiControl)Proxy.newProxyInstance(
+            CarPlaySettingsTest.class.getClassLoader(), new Class[]{IDisplayManagerKombiControl.class}, (o, m, a) -> {
+                if (m.getName().equals("setCropping") && (Integer)a[0] == 98)
+                    for (int i = 0; i < placement.length; i++) placement[i] = (Integer)a[i + 2];
+                if (m.getName().equals("setOpacity") && (Integer)a[0] == 98 && (Integer)a[2] == 0) hidden[0]++;
+                return null;
+            });
+        Field small = field(ClusterStateController.class, "smallScreenViewArea");
+        Field sport = field(ClusterStateController.class, "sportLayout");
+        Field session = field(ClusterStateController.class, "carPlaySessionActive");
+        Field presentation = field(ClusterStateController.class, "rgiPresentationActive");
+        Field crop = field(ClusterLayerController.class, "lastCrop");
+        Field opacity = field(ClusterLayerController.class, "maneuverOpacity");
+        Field fading = field(ClusterLayerController.class, "fading");
+        int[] flags = {1, 1, 1, 1}, x = {300, 400, 500, 600}, y = {40, 60, 80, 100};
+        synchronized (field(ClusterLayerController.class, "APPLY_LOCK").get(null)) {
+            ClusterLayerController.bind(dm, 0);
+            ClusterLayerController.setKdkIndependent(true);
+            ClusterLayerController.setRendererPackStatus(2);
+            session.setBoolean(null, true);
+            presentation.setBoolean(null, true);
+            for (boolean glass : new boolean[]{true, false}) {
+                if (glass) ClusterLayerController.setGlassLayout(304, 188, flags, x, y);
+                else ClusterLayerController.setGlassLayout(0, 0, null, null, null);
+                for (int i = 0; i < 4; i++) {
+                    small.setBoolean(null, i % 2 == 1);
+                    sport.setBoolean(null, i >= 2);
+                    snapshot.set(null, new int[8]);
+                    crop.set(null, null);
+                    ClusterLayerController.reapply();
+                    int[] before = placement.clone();
+                    check(!glass || (before[4] == x[i] && before[5] == y[i]), "manifest position mismatch");
+                    // Finish the initial fade before simulating a menu save on a visible card.
+                    fading.setBoolean(null, false);
+                    opacity.setInt(null, 100);
+                    hidden[0] = 0;
+                    snapshot.set(null, offsets);
+                    ClusterLayerController.reapply();
+                    before[4] += offsets[2 * i];
+                    before[5] += offsets[2 * i + 1];
+                    check(java.util.Arrays.equals(placement, before), "RGI layout must move only its own destination X and Y");
+                    check(hidden[0] == 0 && opacity.getInt(null) == 100,
+                        "live offset must preserve the visible card's opacity");
+                }
+            }
+            ClusterLayerController.setRendererPackStatus(1);
+            int[] builtIn = placement.clone();
+            snapshot.set(null, new int[8]);
+            ClusterLayerController.reapply();
+            check(java.util.Arrays.equals(placement, builtIn), "built-in arrow must ignore custom offsets");
+            snapshot.set(null, null);
+            small.setBoolean(null, false);
+            sport.setBoolean(null, false);
+            session.setBoolean(null, false);
+            presentation.setBoolean(null, false);
+            ClusterLayerController.setKdkIndependent(false);
+            ClusterLayerController.setRendererPackStatus(0);
+            ClusterLayerController.reapply();
+        }
+        System.out.println("RGI_POSITION=PASS menu overrides, four layouts in both pack formats and no hide on live adjustment");
+    }
+
     /** Run host checks. Params: fixture directory and expected cursor menu availability. Returns: none; failures throw. */
     public static void main(String[] args) throws Exception {
-        navigation(); widgets(Boolean.parseBoolean(args[1])); parser(new File(args[0])); displays();
+        navigation(); widgets(Boolean.parseBoolean(args[1])); parser(new File(args[0])); displays(); rgiPlacement(new File(args[0]));
         File fixture = new File(args[0], "wireless-policy");
         if (!fixture.isDirectory() && !fixture.mkdir()) throw new IllegalStateException("fixture directory");
         try (FileOutputStream file = new FileOutputStream(new File(fixture, "menu.ini"))) {

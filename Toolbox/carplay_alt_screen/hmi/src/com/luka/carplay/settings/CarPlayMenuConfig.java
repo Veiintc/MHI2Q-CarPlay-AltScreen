@@ -12,6 +12,7 @@ public final class CarPlayMenuConfig {
     public static final int CONSOLE_KEYS_ROW = 10;
     public static final int CLUSTER_MAPS_ROW = 11, MANEUVER_PREVIEW_ROW = 12;
     public static final int WIRELESS_ROW = 13, USB_ROW = 14, DISCONNECT_BT_ROW = 15;
+    public static final int RGI_LAYOUT_FIRST_ROW = 16;
     public static final String PREVIEW_NEXT = "next", PREVIEW_FOLLOW_ROAD = "follow_road";
     private static volatile String maneuverPreview;
     public static final String PAD_OFF = "off", PAD_SWIPE = "swipe", PAD_DOT = "dot";
@@ -19,15 +20,23 @@ public final class CarPlayMenuConfig {
     public static final String[] KEYS = {"card.enable", "card.position", "rgi.enable",
         "rgi.opacity", "rgi.black_frame", "siri.short_press", "screen.fps",
         "screen.resolution", "screen.physical_size", "touchpad.mode", "console_keys.enable",
-        "screen.cluster_maps", "rgi.maneuver_preview", "connection.wireless", "connection.usb", "connection.disconnect_bluetooth"};
+        "screen.cluster_maps", "rgi.maneuver_preview", "connection.wireless", "connection.usb", "connection.disconnect_bluetooth",
+        "rgi.layout.classic_big.dx", "rgi.layout.classic_big.dy", "rgi.layout.classic_small.dx", "rgi.layout.classic_small.dy",
+        "rgi.layout.sport_big.dx", "rgi.layout.sport_big.dy", "rgi.layout.sport_small.dx", "rgi.layout.sport_small.dy"};
     public static final String[][] VALUES = {{"false", "true"}, {"left", "right", "top"},
         {"false", "true"}, {"0.0", "0.2", "0.4", "0.6", "0.8", "1.0"}, {"0", "1"},
         {"false", "true"}, {"15", "20", "25", "30", "60"},
         {"720x228", "1152x364", "1280x404", "1440x455", "1920x607"},
         {"146x55", "200x75", "219x83", "292x110", "365x138"}, {PAD_OFF, PAD_SWIPE, PAD_DOT},
-        {"false", "true"}, {"false", "true"}, {PREVIEW_NEXT, PREVIEW_FOLLOW_ROAD}, {"false", "true"}, {"false", "true"}, {"false", "true"}};
+        {"false", "true"}, {"false", "true"}, {PREVIEW_NEXT, PREVIEW_FOLLOW_ROAD},
+        {"false", "true"}, {"false", "true"}, {"false", "true"},
+        RgiLayoutSettings.OFFSET_VALUES, RgiLayoutSettings.OFFSET_VALUES,
+        RgiLayoutSettings.OFFSET_VALUES, RgiLayoutSettings.OFFSET_VALUES,
+        RgiLayoutSettings.OFFSET_VALUES, RgiLayoutSettings.OFFSET_VALUES,
+        RgiLayoutSettings.OFFSET_VALUES, RgiLayoutSettings.OFFSET_VALUES};
     private static final String[] DEFAULTS = {"true", "left", "false", "1.0", "1", "true",
-        "30", "1440x455", "200x75", PAD_SWIPE, "false", "true", PREVIEW_FOLLOW_ROAD, "true", "true", "false"};
+        "30", "1440x455", "200x75", PAD_SWIPE, "false", "true", PREVIEW_FOLLOW_ROAD, "true", "true", "false",
+        "0", "0", "0", "0", "0", "0", "0", "0"};
 
     /** Prevent construction. Params: none. Returns: none. */
     private CarPlayMenuConfig() { }
@@ -76,7 +85,7 @@ public final class CarPlayMenuConfig {
             if (value == null) {
                 String[] aliases = {"second_screen.card", "second_screen.card_position", "", "", "", "",
                     "second_screen.fps", "second_screen.resolution", "second_screen.physical_size", "", "", "", "", "", ""};
-                value = base.get(aliases[row]);
+                if (row < aliases.length) value = base.get(aliases[row]);
             }
         }
         return value == null ? DEFAULTS[row] : (String)value;

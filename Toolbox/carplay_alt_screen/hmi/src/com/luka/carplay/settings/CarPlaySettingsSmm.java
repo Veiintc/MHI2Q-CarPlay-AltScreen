@@ -9,6 +9,7 @@ public final class CarPlaySettingsSmm extends SettingsSMM {
     /** Private screen/event IDs are outside the inspected OEM resource range. */
     public static final int SCREEN = 1199000, OPEN = 1199000;
     static final int FIRST_GROUP = SCREEN + 1, GROUP_COUNT = 5;
+    static final int NAVIGATION_GROUP = 1, RGI_POSITION = FIRST_GROUP + GROUP_COUNT;
     public static volatile boolean ready;
 
     /** Create the front Settings machine. Params: framework, terminal, name. Returns: new machine. */
@@ -49,11 +50,21 @@ public final class CarPlaySettingsSmm extends SettingsSMM {
         addTransition(1100142);
         for (int group = 0; group < GROUP_COUNT; group++) {
             int backToSettings = backToOem + 2 + 2 * group;
-            addScreen(FIRST_GROUP + group, returnEvents,
-                new int[]{backToSettings, backToSettings, backToSettings});
+            int[] groupEvents = returnEvents;
+            int[] groupTransitions = {backToSettings, backToSettings, backToSettings};
+            if (group == NAVIGATION_GROUP) {
+                groupEvents = append(groupEvents, RGI_POSITION);
+                groupTransitions = append(groupTransitions, backToOem + 1 + 2 * GROUP_COUNT);
+            }
+            addScreen(FIRST_GROUP + group, groupEvents, groupTransitions);
             addTransition(settingsState + 1 + group);
             addTransition(settingsState);
         }
+        int backToNavigation = backToOem + 2 + 2 * GROUP_COUNT;
+        addScreen(RGI_POSITION, returnEvents,
+            new int[]{backToNavigation, backToNavigation, backToNavigation});
+        addTransition(settingsState + 1 + GROUP_COUNT);
+        addTransition(settingsState + 1 + NAVIGATION_GROUP);
     }
 
     private void addScreen(int screen, int[] events, int[] transitions) {

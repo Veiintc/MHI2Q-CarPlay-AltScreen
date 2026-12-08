@@ -321,6 +321,12 @@ cfg_menu_write() {
       screen.fps:15|screen.fps:20|screen.fps:25|screen.fps:30|screen.fps:60|\
       screen.resolution:720x228|screen.resolution:1152x364|screen.resolution:1280x404|screen.resolution:1440x455|screen.resolution:1920x607|\
       screen.physical_size:146x55|screen.physical_size:200x75|screen.physical_size:219x83|screen.physical_size:292x110|screen.physical_size:365x138) ;;
+      rgi.layout.classic_big.dx:*|rgi.layout.classic_big.dy:*|rgi.layout.classic_small.dx:*|rgi.layout.classic_small.dy:*|\
+      rgi.layout.sport_big.dx:*|rgi.layout.sport_big.dy:*|rgi.layout.sport_small.dx:*|rgi.layout.sport_small.dy:*)
+        case "$cfg_menu_val" in
+          0|5|-5|[1-9][05]|-[1-9][05]|100|-100) ;;
+          *) return 2 ;;
+        esac ;;
       *) return 2 ;;
     esac
   elif [ "$cfg_menu_op" != reset ]; then return 2; fi
